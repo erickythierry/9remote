@@ -11,6 +11,8 @@ declare global {
     SIGNALING_DO: SignalingNamespace;
     OTA_KV: KVNamespace;
     LOGIN_RATE_LIMITER?: RateLimit;
+    SIGNALING_RATE_LIMITER?: RateLimit;
+    SIGNALING_PROXY?: string;
     APPLE_BUNDLE_ID?: string;
     APPLE_ISSUER_ID?: string;
     APPLE_KEY_ID?: string;
