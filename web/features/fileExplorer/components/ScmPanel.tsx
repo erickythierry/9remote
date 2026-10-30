@@ -25,6 +25,7 @@ import {
   GIT_REFRESH_EVENT,
   GIT_AUTO_REFRESH_EVENTS,
   GIT_POLL_MS,
+  GIT_STATUS_DEBOUNCE_MS,
   makeDiffPath,
   makeRepoDiffPath
 } from "../constants/fileExplorer";
@@ -222,13 +223,27 @@ export default function ScmPanel({
 
   useEffect(() => pollWhileVisible(() => reload({ silent: true }), GIT_POLL_MS), [reload]);
 
-  // Auto-refresh when files saved/created/deleted/renamed elsewhere
+  // Auto-refresh when files saved/created/deleted/renamed elsewhere — debounced so a
+  // burst of watcher events costs one status spawn, not one per event.
   useEffect(() => {
     if (typeof window === "undefined") return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     // The refresh broadcast is a click: show the spinner. File events stay silent.
-    const handler = (ev: Event) => reload({ silent: ev.type !== GIT_REFRESH_EVENT });
+    let silent = true;
+    const handler = (ev: Event) => {
+      if (ev.type === GIT_REFRESH_EVENT) silent = false;
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        const s = silent;
+        silent = true;
+        void reload({ silent: s });
+      }, GIT_STATUS_DEBOUNCE_MS);
+    };
     GIT_AUTO_REFRESH_EVENTS.forEach((ev) => window.addEventListener(ev, handler));
-    return () => GIT_AUTO_REFRESH_EVENTS.forEach((ev) => window.removeEventListener(ev, handler));
+    return () => {
+      clearTimeout(timer);
+      GIT_AUTO_REFRESH_EVENTS.forEach((ev) => window.removeEventListener(ev, handler));
+    };
   }, [reload]);
 
   const { changes, untracked } = useMemo(() => {

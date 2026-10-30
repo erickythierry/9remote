@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 import { WORKSPACE_GIT_POLL_MS, WORKSPACE_GIT_FETCH_MS, REPO_SCAN } from "../constants/terminalConfig";
 import { pollWhileVisible } from "@/shared/utils/visibilityPoll";
-import { GIT_REFRESH_EVENT, GIT_AUTO_REFRESH_EVENTS } from "@/features/fileExplorer/constants/fileExplorer.js";
+import { GIT_REFRESH_EVENT, GIT_AUTO_REFRESH_EVENTS, GIT_STATUS_DEBOUNCE_MS } from "@/features/fileExplorer/constants/fileExplorer.js";
 
 export interface WorkspaceChangedState {
   count: number;
@@ -21,6 +21,7 @@ interface WorkspaceChangedEntry {
   fileBus: any;
   onRefresh?: () => void;
   refreshNow?: () => void;
+  refreshTimer?: ReturnType<typeof setTimeout>;
 }
 
 // One changed-file count per workspace root, covering the root repo and every repo under
@@ -33,16 +34,25 @@ const FILE_EVENTS = GIT_AUTO_REFRESH_EVENTS.filter((ev) => ev !== GIT_REFRESH_EV
 
 const EMPTY: WorkspaceChangedState = { count: 0, perRepo: {}, syncPerRepo: {} };
 
+// One quick retry after a transient failure (bus reconnect) — otherwise the badge
+// stays hidden a full poll cycle.
+const RETRY_MS = 1500;
+
 const samePerRepo = (a: Record<string, number>, b: Record<string, number>) => {
   const keys = Object.keys(a);
   return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 };
 
-function fetchOnce(entry: WorkspaceChangedEntry, rootPath: string, force?: boolean, fetch?: boolean): void {
+function fetchOnce(entry: WorkspaceChangedEntry, rootPath: string, force?: boolean, fetch?: boolean, retries = 1): void {
+  if (entry.refs <= 0) return;
   const seq = ++entry.seq;
   entry.fileBus?.gitWorkspaceChangedCount?.(rootPath, REPO_SCAN.maxDepth, force, fetch).then((res: any) => {
     // A slower, older reply must not overwrite a newer one (poll racing a forced refresh).
-    if (!res?.success || seq !== entry.seq) return;
+    if (seq !== entry.seq) return;
+    if (!res?.success) {
+      if (retries > 0) setTimeout(() => fetchOnce(entry, rootPath, force, fetch, retries - 1), RETRY_MS);
+      return;
+    }
     const count = res.count || 0;
     const perRepo = res.perRepo || {};
     const syncPerRepo = res.syncPerRepo || {};
@@ -59,16 +69,25 @@ function acquire(rootPath: string, fileBus: any): WorkspaceChangedEntry {
   if (!entry) {
     entry = { state: EMPTY, stop: null, seq: 0, refs: 0, subs: new Set(), fileBus };
     entries.set(rootPath, entry);
-    // Save/create/delete/rename events mean the count may have moved — refetch now instead of
-    // waiting for the poll tick. One listener per root, not per subscriber.
-    entry.refreshNow = () => fetchOnce(entry!, rootPath);
-    FILE_EVENTS.forEach((ev) => window.addEventListener(ev, entry!.refreshNow!));
-    fetchOnce(entry, rootPath);
-    entry.stop = pollWhileVisible(() => fetchOnce(entry!, rootPath), WORKSPACE_GIT_POLL_MS);
-    entry.stopFetch = pollWhileVisible(() => fetchOnce(entry!, rootPath, false, true), WORKSPACE_GIT_FETCH_MS);
-    // Commits, discards and manual refresh announce themselves here; bypass the TTL so the count drops at once.
-    entry.onRefresh = () => fetchOnce(entry!, rootPath, true);
-    window.addEventListener(GIT_REFRESH_EVENT, entry.onRefresh);
+    // Ref counted up front so the initial fetch below passes the refs guard in fetchOnce.
+    entry.refs++;
+    const e = entry;
+    // Save/create/delete/rename events mean the count moved — refetch FORCED (the host's TTL
+    // would happily answer with the pre-event number) and debounced, so an agent's burst
+    // of writes costs one round-trip. One listener per root, not per subscriber.
+    e.refreshNow = () => {
+      clearTimeout(e.refreshTimer);
+      e.refreshTimer = setTimeout(() => fetchOnce(e, rootPath, true), GIT_STATUS_DEBOUNCE_MS);
+    };
+    FILE_EVENTS.forEach((ev) => window.addEventListener(ev, e.refreshNow!));
+    fetchOnce(e, rootPath);
+    e.stop = pollWhileVisible(() => fetchOnce(e, rootPath), WORKSPACE_GIT_POLL_MS);
+    e.stopFetch = pollWhileVisible(() => fetchOnce(e, rootPath, false, true), WORKSPACE_GIT_FETCH_MS);
+    // Commits, discards, manual refresh and watcher flushes announce themselves here;
+    // debounced like file events, and forced past the TTL so the count moves at once.
+    e.onRefresh = e.refreshNow;
+    window.addEventListener(GIT_REFRESH_EVENT, e.onRefresh);
+    return e;
   }
   entry.refs++;
   return entry;
@@ -81,6 +100,7 @@ function release(rootPath: string): void {
   if (entry.refs > 0) return;
   entry.stop?.();
   entry.stopFetch?.();
+  clearTimeout(entry.refreshTimer);
   if (entry.onRefresh) window.removeEventListener(GIT_REFRESH_EVENT, entry.onRefresh);
   if (entry.refreshNow) FILE_EVENTS.forEach((ev) => window.removeEventListener(ev, entry.refreshNow!));
   entries.delete(rootPath);
