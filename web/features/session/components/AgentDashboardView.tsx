@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState, type ReactNode, type MouseEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import ConfirmDialog from "@/shared/components/ui/ConfirmDialog";
 import PromptDialog from "@/shared/components/ui/PromptDialog";
 import { isHostMachine } from "@/shared/utils/localOrigin";
+import { openExternal } from "@/shared/utils/openExternal";
 import { HOMEPAGE_URL, IS_SELF_HOSTED } from "@/shared/constants/API";
 import { usePendingDeviceStore } from "@/features/session/stores/pendingDeviceStore";
 import { APP_STORE_URL, PLAY_STORE_URL } from "@/features/landing/constants/landingConfig";
@@ -619,15 +620,6 @@ function DashboardQrCard({ qrUrl, loginUrl = LOGIN_URL, oneTimeKey, oneTimeKeyEx
 
 // One connect card = tile + title/sub + arrow, the whole card is the link.
 // hero-card supplies the glass + mirror sheen. icon: Material Symbols name or ReactNode.
-// In Tauri, target=_blank opens another webview window (looks like the app
-// again) — hand external links to the system browser via the opener plugin.
-function openExternal(e: MouseEvent<HTMLAnchorElement>, href: string) {
-  const opener = (window as any).__TAURI__?.opener;
-  if (!opener?.openUrl) return; // plain browser: let the <a> do its job
-  e.preventDefault();
-  opener.openUrl(href).catch(() => {});
-}
-
 interface ConnectCardProps {
   icon: string | ReactNode;
   iconClass: string;
