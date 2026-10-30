@@ -26,3 +26,14 @@ export const dotClassName = (state: string): string => {
   const v = statusVisual(state);
   return `term-dot ${v.cls}${v.pulse ? ` pulse-${v.pulse}` : ""}`;
 };
+
+// Attention order for a collapsed container's aggregate dot: a blocked child
+// outranks a working one, which outranks a finished one.
+export const STATUS_PRIORITY = ["blocked", "working", "done"];
+
+// One dot per PRESENT state for a group of children, attention order first.
+// Empty when every child is idle/sleeping.
+export const statusCounts = (states: (string | undefined)[] = []): { state: string; count: number }[] =>
+  STATUS_PRIORITY
+    .map((state) => ({ state, count: states.filter((s) => s === state).length }))
+    .filter((entry) => entry.count > 0);

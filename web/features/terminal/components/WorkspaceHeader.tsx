@@ -8,6 +8,7 @@ import { useWorkspaceGit } from "../hooks/useWorkspaceGit";
 import { workspaceGitPath } from "../lib/workspaceGrouping";
 import { isDefaultBranch } from "../constants/terminalConfig";
 import BranchBadge from "./BranchBadge";
+import { statusCounts, statusVisual } from "@/shared/utils/statusVisual";
 
 // Hidden until the row is hovered on pointer devices; dimmed but visible on touch.
 // The row must carry the plain `group` class for this to fire. Shared by the
@@ -26,6 +27,7 @@ export interface WorkspaceHeaderProps {
   onDelete?: () => void;
   onRename?: () => void;
   onAddWorkspace?: (() => void) | null;
+  statusMap?: Record<string, { state?: string } | undefined> | null;
   mobile?: boolean;
 }
 
@@ -36,6 +38,7 @@ export default function WorkspaceHeader({
   workspace, isActive, connected, collapsed, fileBus,
   onToggleCollapse, onSelect, onNewTerminal, onDelete, onRename,
   onAddWorkspace = null,
+  statusMap = null,
   mobile = false
 }: WorkspaceHeaderProps) {
   const { t } = useI18n();
@@ -43,6 +46,11 @@ export default function WorkspaceHeader({
   // No fileBus (another host's tree) must NOT fall back to the main host's bus —
   // that would scan this workspace's path on the wrong machine.
   const { branch, dirty } = useWorkspaceGit(gitPath, fileBus, { enabled: !!fileBus });
+  // A closed workspace still has to answer "what's running in here?" — one dot per
+  // present state, in the same language as a session row's dot.
+  const rolled = !collapsed
+    ? []
+    : statusCounts((workspace?.items || []).map((s: { id: string }) => statusMap?.[s.id]?.state));
 
   // The row itself toggles expand/collapse, matching the chevron behavior.
   const rowClick = onToggleCollapse ? () => { vibrate(); onToggleCollapse(); } : onSelect;
@@ -66,6 +74,19 @@ export default function WorkspaceHeader({
         )}
         <Folder size={14} className="shrink-0 text-text-muted" />
         <span className="truncate text-xs">{workspace?.name || t("workspaces.unnamed")}</span>
+        {rolled.map(({ state, count }) => {
+          const v = statusVisual(state);
+          return (
+            <span
+              key={state}
+              className="flex items-center gap-0.5 flex-shrink-0"
+              title={`${t(v.label)}${count > 1 ? ` ×${count}` : ""}`}
+            >
+              <span className={`w-2 h-2 rounded-full term-dot ${v.cls}${v.pulse ? ` pulse-${v.pulse}` : ""}`} style={{ background: v.dot }} />
+              {count > 1 && <span className="text-[10px] text-text-subtle leading-none">{count}</span>}
+            </span>
+          );
+        })}
         {branch && !isDefaultBranch(branch) && (
           <BranchBadge branch={branch} dirty={dirty} className="shrink-0 text-[10px]" />
         )}
