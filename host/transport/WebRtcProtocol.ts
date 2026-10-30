@@ -238,10 +238,14 @@ export class WebRtcProtocol extends BaseProtocol {
     if (channel === CHANNELS.control) {
       if (!this._dcControl) return false;
       if (!isRecord(payload)) return false;
+      // sq/ep/rs pass straight through — the sequenced stream lives above the adapter.
       const env: ControlEnvelope = {
         event: String(payload.event),
         args: Array.isArray(payload.args) ? payload.args as TransportEnvelope["args"] : [],
-        ackId: typeof payload.ackId === "string" ? payload.ackId : null
+        ackId: typeof payload.ackId === "string" ? payload.ackId : null,
+        sq: typeof payload.sq === "number" ? payload.sq : null,
+        ep: typeof payload.ep === "string" ? payload.ep : null,
+        rs: typeof payload.rs === "number" ? payload.rs : null
       };
       // Send v2 binary frames if peer supports env2, otherwise fallback to v1 text.
       if (this._peerEnv2) {

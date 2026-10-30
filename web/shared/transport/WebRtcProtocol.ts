@@ -422,8 +422,16 @@ export class WebRtcProtocol extends BaseProtocol {
   send(channel: TransportChannel, payload: unknown) {
     if (channel === CHANNELS.control) {
       if (this._dcControl?.readyState !== "open") return false;
-      const control = payload as { event: string; args?: CodecValue[]; ackId?: string | null };
-      const env = { event: control.event, args: control.args || [], ackId: control.ackId || null };
+      const control = payload as { event: string; args?: CodecValue[]; ackId?: string | null; sq?: number | null; ep?: string | null; rs?: number | null };
+      // sq/ep/rs pass straight through — the sequenced stream lives above the adapter.
+      const env = {
+        event: control.event,
+        args: control.args || [],
+        ackId: control.ackId || null,
+        sq: control.sq ?? null,
+        ep: control.ep ?? null,
+        rs: control.rs ?? null
+      };
       const sent = this._sendControlStallChecked(this._dcControl, env);
       if (sent && this._peerEnv2 && !this._v2Announced) {
         this._v2Announced = true;

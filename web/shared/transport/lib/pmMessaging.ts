@@ -1,89 +1,165 @@
 import { CHANNELS, ADAPTER_STATE, RTC_HEARTBEAT_LEGACY_TIMEOUT_MS } from "@/shared/constants/transport";
+import { STREAM_EVENTS, type SeqEnvelope, type SequencedEntry } from "../seqStream.js";
 import { debugLog } from "@/shared/utils/debugLog";
 import { termLog } from "@/shared/utils/termLog";
 import { probeRtcLiveness } from "./pmWatchers";
-import type { ProtocolManagerContext, AckCallback, TransportChannel } from "../types";
+import type { ProtocolManagerContext, AckCallback, ProtocolAdapter, TransportChannel } from "../types";
 
 // Control message sending, ack tracking, buffering, and inbound dispatch.
+//
+// Every control envelope is logged in the PM's replay ring and stamped with
+// {sq, ep, rs}; the peer's sequencer dedupes, orders and repairs gaps. Send
+// paths therefore never "lose" a message to a carrier swap — they re-send and
+// let the receiver decide what is new.
+
+const controlChannel = CHANNELS.control as TransportChannel;
+const adapterIdOf = (adapter: ProtocolAdapter) => (adapter.constructor as Function & { id: string }).id;
 
 // Send control event with multi-arg and optional ack callback.
 export function sendControl(pm: ProtocolManagerContext, event: string, args: unknown[]) {
   const last = args[args.length - 1];
   const cb: AckCallback | null = typeof last === "function" ? args.pop() as AckCallback : null;
-  const controlChannel = CHANNELS.control as TransportChannel;
+  const ackId = cb ? registerAck(pm, event, args, cb) : null;
+  const env = pm._outLog.append({ event, args, ackId });
+  debugLog("transport", `[pm] send control event=${event} sq=${env.sq}`);
+  ship(pm);
+}
+
+/** Acks are peer-scoped, not carrier-scoped: a lost carrier must not kill one. */
+function registerAck(pm: ProtocolManagerContext, event: string, args: unknown[], cb: AckCallback) {
+  const ackId = `c_${++pm._ackSeq}`;
+  pm._pendingAcks.set(ackId, cb);
+  pm._scheduleAckTimeout(ackId, { event, args, ackId });
+  return ackId;
+}
+
+/** One door for every send: drain the ring's unsent tail on the best carrier.
+ *  A refusal stops the drain and the next carrier event resumes it. */
+export function ship(pm: ProtocolManagerContext) {
   const adapter = pm._pickAdapter(controlChannel);
-  if (!adapter) {
-    debugLog("transport", `[pm] buffer event=${event} (no adapter ready)`);
-    termLog("switch", `buffer "${event}" (no adapter)`);
-    pm._buffer.push({ event, args, cb });
-    return;
-  }
-  const adapterId = (adapter.constructor as Function & { id: string }).id;
-  debugLog("transport", `[pm] send control event=${event} via=${adapterId}`);
-  if (adapterId === "rtc") {
-    let ackId = null;
-    if (cb) {
-      ackId = `c_${++pm._ackSeq}`;
-      pm._pendingAcks.set(ackId, cb);
-      // Timeout detects zombie RTC and retries safe reads over WS or triggers restart.
-      pm._scheduleAckTimeout(ackId, { event, args });
-    }
-    // If RTC send fails, retry alternative adapter or buffer for next available carrier.
-    if (!adapter.send(controlChannel, { event, args, ackId })) {
-      const retry = pm._pickAdapter(controlChannel);
-      if (retry && retry !== adapter && retry.send(controlChannel, cb ? { event, args, ackId, cb } : { event, args, ackId })) return;
-      debugLog("transport", `[pm] rtc refused event=${event} → buffered`);
-      pm._buffer.push({ event, args, cb });
-    }
-  } else {
-    adapter.send(controlChannel, { event, args, cb });
+  if (!adapter) return;
+  for (const queued of pm._outLog.unsentList()) {
+    if (!sendOn(pm, adapter, queued)) return;
+    pm._outLog.markSent(queued.sq);
   }
 }
 
-export function flushBuffer(pm: ProtocolManagerContext) {
-  if (!pm._buffer.length) return;
-  const adapter = pm._pickAdapter(CHANNELS.control as TransportChannel);
-  if (!adapter) return;
-  // Drain buffer in one pass to prevent infinite loops on send refusals.
-  const queued = pm._buffer.splice(0);
-  debugLog("transport", `[pm] flush ${queued.length} buffered via=${(adapter.constructor as Function & { id: string }).id}`);
-  for (const { event, args, cb } of queued) {
-    pm._sendControl(event, cb ? [...args, cb] : args);
+function sendOn(pm: ProtocolManagerContext, adapter: ProtocolAdapter, env: SequencedEntry) {
+  const wire = {
+    event: env.event,
+    args: env.args || [],
+    ackId: env.ackId ?? null,
+    sq: env.sq ?? null,
+    ep: pm._seqEpoch,
+    rs: pm._intakeSeq?.applied ?? 0
+  };
+  if (adapterIdOf(adapter) === "ws") {
+    // socket.io cannot carry envelope fields — wrap it. The wrapper only ever
+    // goes to a host that announced seqCtl, so no old peer sees it.
+    if (!pm._peerSeqCtl) {
+      // Unsequenced WS still has socket.io's own ack — the callback is the ack.
+      const ackId = env.ackId;
+      const cb = ackId ? (...resp: unknown[]) => resolveAck(pm, ackId, resp) : null;
+      return adapter.send(controlChannel, cb
+        ? { event: env.event, args: env.args, cb }
+        : { event: env.event, args: env.args });
+    }
+    return adapter.send(controlChannel, { event: STREAM_EVENTS.ENV, args: [wire] });
   }
+  return adapter.send(controlChannel, wire);
+}
+
+function resolveAck(pm: ProtocolManagerContext, ackId: string | null | undefined, resp: unknown[] | undefined) {
+  if (!ackId) return;
+  const cb = pm._pendingAcks.get(ackId);
+  if (!cb) return;
+  pm._pendingAcks.delete(ackId);
+  const t = pm._ackTimers.get(ackId);
+  if (t) { clearTimeout(t); pm._ackTimers.delete(ackId); }
+  cb(...(resp || []));
+}
+
+export function sendStreamEvent(pm: ProtocolManagerContext, event: string, arg?: unknown, ackId: string | null = null) {
+  pm._outLog.append({ event, args: arg === undefined ? [] : [arg], ackId });
+  ship(pm);
+}
+
+/** A carrier event — replay the unconfirmed window (lane switch loses nothing),
+ *  then resume gap repair. The host's sequencer dedupes what it already had. */
+export function flushBuffer(pm: ProtocolManagerContext) {
+  const adapter = pm._pickAdapter(controlChannel);
+  if (!adapter) return;
+  pm._intakeSeq?.setPaused(false);
+  for (const queued of pm._outLog.replayList()) {
+    if (!sendOn(pm, adapter, queued)) return;
+    pm._outLog.markSent(queued.sq);
+  }
+}
+
+/** Deliver one envelope to its handlers exactly once (sequencer output). */
+export function deliver(pm: ProtocolManagerContext, env: SeqEnvelope) {
+  switch (env.event) {
+    case STREAM_EVENTS.ACK:
+      return dispatchAck(pm, env);
+    case STREAM_EVENTS.GAP:
+      return serveGap(pm, env.args?.[0] as { from?: number; to?: number } | undefined);
+    case STREAM_EVENTS.GAP_MISS:
+      return pm._intakeSeq?.gapMissed((env.args?.[0] as { from?: number } | undefined)?.from as number);
+    default:
+      break;
+  }
+  // Ack replies may arrive on a different carrier than the request left on.
+  if (env.ackId && pm._pendingAcks.has(env.ackId)) return resolveAck(pm, env.ackId, env.args);
+  handleControlEvent(pm, env);
+}
+
+function dispatchAck(pm: ProtocolManagerContext, env: SeqEnvelope) {
+  resolveAck(pm, env.ackId, env.args);
+}
+
+function serveGap(pm: ProtocolManagerContext, { from, to }: { from?: number; to?: number } = {}) {
+  const range = pm._outLog.range(from, to);
+  if (!range) { sendStreamEvent(pm, STREAM_EVENTS.GAP_MISS, { from }); return; }
+  const adapter = pm._pickAdapter(controlChannel);
+  if (!adapter) return;
+  for (const env of range) if (!sendOn(pm, adapter, env)) break;
 }
 
 // Dispatch incoming message from RTC or WS carrier.
 export function dispatch(pm: ProtocolManagerContext, event: string, payload: unknown, source: string) {
-  const message = payload as { args?: unknown[]; ackId?: string; tunnelUrl?: string; localIp?: string; status?: string } | null;
-  // Cache host capabilities on PM and forward to RTC adapter.
+  // WS carries the envelope wrapper (payload IS the wire — adapters hand us the
+  // event's first arg); RTC carries the same fields inline.
+  const message = payload as SeqEnvelope | null | undefined;
+  let env: SeqEnvelope | null | undefined;
+  if (event === STREAM_EVENTS.ENV) env = message;
+  else if (source === "rtc") env = message?.event ? message : { ...message, event, args: message?.args };
+  else env = { event, args: [payload], ackId: null };
+  if (!env?.event) return;
+  if (Number.isInteger(env.rs)) pm._outLog.setApplied(env.rs);
+  if (Number.isInteger(env.sq) && !pm._intakeSeq?.armed && pm._peerSeqCtl) pm._intakeSeq?.arm();
+  pm._intakeSeq?.push(env);
+}
+
+/** Application-level events that must run before/sidestep the sequencer. */
+export function handleControlEvent(pm: ProtocolManagerContext, env: SeqEnvelope) {
+  const { event } = env;
+  const args = Array.isArray(env.args) ? env.args : [];
   if (event === "srvCaps") {
-    const caps = source === "rtc" ? message?.args?.[0] : payload;
-    debugLog("transport", `[pm] srvCaps from host via ${source}: ${JSON.stringify(caps)}`);
+    const caps = (args[0] ?? env) as { seqCtl?: unknown } | null;
+    debugLog("transport", `[pm] srvCaps from host: ${JSON.stringify(caps)}`);
     pm._srvCaps = caps || {};
-    pm._adapters.get("rtc")?.setPeerCaps?.(pm._srvCaps);
-  }
-  // Resolve ack reply — may arrive via RTC or WS (host falls back to WS when RTC dies)
-  if (event === "__ack") {
-    const { ackId, args } = message || {};
-    if (!ackId) return;
-    const cb = pm._pendingAcks.get(ackId);
-    if (cb) {
-      pm._pendingAcks.delete(ackId);
-      const t = pm._ackTimers.get(ackId);
-      if (t) { clearTimeout(t); pm._ackTimers.delete(ackId); }
-      cb(...(args || []));
+    if (caps?.seqCtl && !pm._peerSeqCtl) {
+      pm._peerSeqCtl = true;
+      termLog("switch", "host announced seqCtl → sequenced control stream active");
     }
+    pm._adapters.get("rtc")?.setPeerCaps?.(pm._srvCaps);
     return;
   }
-  // Renegotiate fresh offer on device approval if previous RTC attempt died while waiting.
   if (event === "device:approved") {
     pm._awaitingApproval = false;
     const rtc = pm._adapters.get("rtc");
-    if (pm._canSignal() && (!rtc || rtc.state === ADAPTER_STATE.closed)) {
-      pm._restartRtc("device-approved");
-    }
+    if (pm._canSignal() && (!rtc || rtc.state === ADAPTER_STATE.closed)) pm._restartRtc("device-approved");
   }
-  // Host test-toggle re-enabled RTC → clear the stop-retry flag and renegotiate.
   if (event === "rtc:enabled") {
     if (pm._rtcTestDisabled) {
       pm._rtcTestDisabled = false;
@@ -93,36 +169,35 @@ export function dispatch(pm: ProtocolManagerContext, event: string, payload: unk
     return;
   }
   if (event === "tunnel:updated") {
-    const data = source === "rtc" ? message?.args?.[0] : payload;
-    if (data) {
-      const { tunnelUrl, localIp, status } = data as { tunnelUrl?: string; localIp?: string; status?: string };
-      // Ignore tunnel update when current page origin is the host workspace.
-      if (typeof window !== "undefined" && pm._auth.tunnelUrl === window.location?.origin) {
-        termLog("switch", `tunnel:updated ignored (carrier is the page origin; got url=${tunnelUrl || "none"})`);
-        return;
-      }
-      termLog("switch", `tunnel:updated recv (status=${status} url=${tunnelUrl || "none"})`);
-      if (status === "ready" && tunnelUrl) {
-        const urlChanged = pm._auth.tunnelUrl !== tunnelUrl;
-        pm._auth.tunnelUrl = tunnelUrl;
-        if (localIp) pm._auth.localIp = localIp;
-        pm._wsCallbacks.onUrlUpdate?.({ tunnelUrl, localIp });
-        const ws = pm._adapters.get("ws");
-        if (ws && (!ws.ready || urlChanged)) {
-          termLog("switch", `tunnel:updated → ${urlChanged ? "url changed" : "ws not ready"} → retry ws with new URL`);
-          try { ws.retryNow?.("tunnel-updated"); } catch {}
-        }
-      } else if (status === "down") {
-        pm._auth.tunnelUrl = "";
-        pm._wsCallbacks.onUrlUpdate?.({ tunnelUrl: "", localIp });
-      }
-    }
+    handleTunnelUpdated(pm, args[0] as { tunnelUrl?: string; localIp?: string; status?: string } | undefined);
     return;
   }
-  const args = source === "rtc" && Array.isArray(message?.args)
-    ? message.args
-    : [payload];
   pm._bus?.dispatch(event, args);
+}
+
+function handleTunnelUpdated(pm: ProtocolManagerContext, data: { tunnelUrl?: string; localIp?: string; status?: string } | undefined) {
+  if (!data) return;
+  const { tunnelUrl, localIp, status } = data;
+  // Ignore tunnel update when current page origin is the host workspace.
+  if (typeof window !== "undefined" && pm._auth.tunnelUrl === window.location?.origin) {
+    termLog("switch", `tunnel:updated ignored (carrier is the page origin; got url=${tunnelUrl || "none"})`);
+    return;
+  }
+  termLog("switch", `tunnel:updated recv (status=${status} url=${tunnelUrl || "none"})`);
+  if (status === "ready" && tunnelUrl) {
+    const urlChanged = pm._auth.tunnelUrl !== tunnelUrl;
+    pm._auth.tunnelUrl = tunnelUrl;
+    if (localIp) pm._auth.localIp = localIp;
+    pm._wsCallbacks.onUrlUpdate?.({ tunnelUrl, localIp });
+    const ws = pm._adapters.get("ws");
+    if (ws && (!ws.ready || urlChanged)) {
+      termLog("switch", `tunnel:updated → ${urlChanged ? "url changed" : "ws not ready"} → retry ws with new URL`);
+      try { ws.retryNow?.("tunnel-updated"); } catch {}
+    }
+  } else if (status === "down") {
+    pm._auth.tunnelUrl = "";
+    pm._wsCallbacks.onUrlUpdate?.({ tunnelUrl: "", localIp });
+  }
 }
 
 // Route incoming binary frames to their lane's bus event (file → file-bin,
@@ -136,7 +211,7 @@ export function onBinary(pm: ProtocolManagerContext, msg: { channel: string; buf
 // Idempotent read/create requests safe to retry over WS upon RTC ack timeout.
 const ACK_RETRY_SAFE = new Set(["getSessions", "getWorkspaces", "bg:get", "bg:list", "ai:create", "ai:peekSeq", "aiSince"]);
 
-export function scheduleAckTimeout(pm: ProtocolManagerContext, ackId: string, ctx?: { event: string; args: unknown[] }) {
+export function scheduleAckTimeout(pm: ProtocolManagerContext, ackId: string, ctx?: { event: string; args: unknown[]; ackId?: string }) {
   const timer = setTimeout(() => {
     pm._ackTimers.delete(ackId);
     debugLog("transport", `[pm] ack timeout ackId=${ackId} event=${ctx?.event} → suspect zombie RTC`);
@@ -144,10 +219,18 @@ export function scheduleAckTimeout(pm: ProtocolManagerContext, ackId: string, ct
     const rtc = pm._adapters.get("rtc");
     const ws = pm._adapters.get("ws");
 
+    // Stream active: the request re-sends itself on whichever carrier is up and
+    // the host answers once, so a missing ack is not a zombie signal — leave it
+    // pending (the caller's own timeout covers a peer that truly died).
+    if (pm._seqActive() && cb) {
+      termLog("switch", `ack-timeout ${ctx?.event} → keep pending (sequenced stream owns retry)`);
+      return;
+    }
+
     if (cb && ctx && ws?.ready && ACK_RETRY_SAFE.has(ctx.event)) {
       pm._pendingAcks.delete(ackId);
       termLog("switch", `ack-timeout ${ctx.event} → retry via ws (rtc zombie?)`);
-      ws.send(CHANNELS.control as TransportChannel, { event: ctx.event, args: ctx.args, cb });
+      ws.send(controlChannel, { event: ctx.event, args: ctx.args, cb });
       return;
     }
 

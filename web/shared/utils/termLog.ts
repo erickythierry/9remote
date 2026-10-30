@@ -1,7 +1,7 @@
 // Dev-only terminal/output logger with a ring buffer + UI viewer.
 // Mobile browsers can't open DevTools console, so on dev deploys (dev.*) or when
 // the localStorage flag is set, we collect entries here for the in-app log panel.
-import { isHostEnvironment } from "@/shared/utils/localOrigin";
+import { isHostEnvironment } from "@/shared/utils/localOrigin.js";
 
 const MAX = 800;
 type TermLogEntry = { ts: number; category: string; msg: string; baseMsg: string; count: number };

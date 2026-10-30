@@ -662,7 +662,7 @@ export function setupSessionHandlers(socket: Socket, io: Server, sessions: Map<s
     capsLogger.debug(`[caps] client announced: ${JSON.stringify(caps)}`);
     if (caps?.fragOut) socket.data.fragOut = true;
     if (caps?.fragCtl) socket.data.fragCtl = true;
-    socket.emit("srvCaps", { env2: 1, fragCtl: 1 });
+    socket.emit("srvCaps", { env2: 1, fragCtl: 1, seqCtl: 1 });
   });
 
   // Scroll-up history fetch: emit older prefix only to the requesting socket.

@@ -1,3 +1,5 @@
+import type { createOutboundLog, createIntake } from "./seqStream";
+
 export type TransportChannel = "control" | "binary" | "file" | "mobile" | "browser";
 
 export type TransportAuth = {
@@ -108,7 +110,6 @@ export type ProtocolManagerContext = {
   _rtcCallbacks: TransportCallbacks;
   _peerId: string;
   _adapters: Map<string, ProtocolAdapter>;
-  _buffer: ControlEnvelope[];
   _pendingAcks: Map<string, AckCallback>;
   _ackTimers: Map<string, ReturnType<typeof setTimeout>>;
   _ackSeq: number;
@@ -147,10 +148,18 @@ export type ProtocolManagerContext = {
   busRef: { current: ClientBus };
   _watchers: { visibilityHandler: () => void; detach: () => void } | null;
   _tailProofSent?: number;
+  _peerSeqCtl: boolean;
+  _seqEpoch: string;
+  _outLog: ReturnType<typeof createOutboundLog>;
+  _intakeSeq: ReturnType<typeof createIntake> | null;
+  _seqLosses?: number;
+  _seqDupes?: number;
   _anyAdapterReady(): boolean;
   _pickAdapter(channel: TransportChannel): ProtocolAdapter | null;
   _sendControl(event: string, args: unknown[]): void;
-  _scheduleAckTimeout(ackId: string, ctx?: { event: string; args: unknown[] }): void;
+  _scheduleAckTimeout(ackId: string, ctx?: { event: string; args: unknown[]; ackId?: string }): void;
+  _seqActive(): boolean;
+  _sendStreamEvent(event: string, arg?: unknown, ackId?: string | null): void;
   _canSignal(): boolean;
   _restartRtc(reason: string): void;
   _startSecondaryAdapters(): void;

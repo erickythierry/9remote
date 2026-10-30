@@ -2,6 +2,7 @@ import { BaseProtocol } from "./BaseProtocol.js";
 import type { ProtocolContext } from "./BaseProtocol.js";
 import { ADAPTER_STATE, CHANNELS, WS_BINARY_BACKPRESSURE_BYTES } from "../lib/transportConstants.js";
 import { createLogger } from "../lib/logger.js";
+import { STREAM_EVENTS } from "./seqStream.js";
 
 const logger = createLogger("wsProtocol");
 
@@ -82,7 +83,8 @@ export class WsProtocol extends BaseProtocol {
       // Real backpressure on terminal output — prevents unbounded queueing on slow
       // (4G / tunnel) links. ProtocolManager catches the refusal and holds slices in
       // a lossless backlog drained once the socket catches up.
-      if (event === "output" && this._backpressured()) return false;
+      const inner = event === STREAM_EVENTS.ENV ? (args[0] as { event?: unknown } | undefined)?.event : event;
+      if (inner === "output" && this._backpressured()) return false;
       emit(event, ...args);
       return true;
     }

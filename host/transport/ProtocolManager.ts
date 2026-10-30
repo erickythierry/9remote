@@ -1,7 +1,11 @@
 import { WsProtocol } from "./WsProtocol.js";
 import { WebRtcProtocol } from "./WebRtcProtocol.js";
 import { registerProtocol, getProtocol } from "./registry.js";
-import { TRANSPORT_PROFILES, CHANNELS, ADAPTER_STATE, RTC_DEAD_GRACE_MS, SIGNALING_ERRORS } from "../lib/transportConstants.js";
+import { TRANSPORT_PROFILES, CHANNELS, ADAPTER_STATE, RTC_DEAD_GRACE_MS, SIGNALING_ERRORS, SEQ_CTL } from "../lib/transportConstants.js";
+import { createOutboundLog, createIntake, newEpoch, STREAM_EVENTS, type SeqEnvelope, type SequencedEntry } from "./seqStream.js";
+import { errorMessage } from "../lib/errorMessage.js";
+import type { ConnectionData } from "./Connection.js";
+import { AUTH_EVENTS } from "../lib/connectionConstants.js";
 import { encodeTilesBatch } from "../features/remote/handlers/ScreenHandler.js";
 import { isDeviceRejected } from "../lib/deviceApproval.js";
 import { onSignalingMessage, onSignalingReady, sendSignaling as sendGlobalSignaling, isSignalingReady } from "../lib/signalingGlobal.js";
@@ -31,28 +35,13 @@ type ProtocolConfig = {
   signaling?: { deviceId?: string | null; doUrl?: string | null; apiKey?: string | null };
 };
 type AdapterStats = { binChunks: number; b64Chunks: number; sentRtc: number; sentWs: number; binAnnounced: boolean; env2Announced: boolean };
-type BufferedControl = { event: string; args: unknown[]; ackId?: string | null };
-// Live terminal output held while the carrier is backpressured. Kept out of
-// `_buffer` because that one drops the oldest entry on overflow, and a dropped
-// output slice corrupts xterm's state (ANSI sequences, modes).
-type QueuedOutput = { payload: unknown; ackId?: string | null; bytes: number };
-
-// Safety valve for the output backlog: the queue only grows when a peer is
-// slower than the PTY, and a flood on a 4G link would otherwise grow forever.
-const OUTPUT_QUEUE_MAX_BYTES = 32 * 1024 * 1024;
-// How often a backpressured peer's backlog is retried.
-const OUTPUT_DRAIN_MS = 20;
-
-function outputPayloadBytes(payload: unknown): number {
-  if (payload === null || typeof payload !== "object" || !("data" in payload)) return 0;
-  const data = (payload as { data?: unknown }).data;
-  if (Buffer.isBuffer(data)) return data.length;
-  if (typeof data === "string") return data.length;
-  return 0;
-}
+// Retry cadence when a carrier refuses the ring's unsent tail (WS output backpressure).
+const SHIP_RETRY_MS = 20;
+type GapRange = { from?: number; to?: number };
+type InboundEnvelope = SeqEnvelope & { event: string; _manual?: boolean };
 type TileRef = { tileIndex: number };
 type TileEnvelope = { tiles: TileRef[]; timestamp?: number };
-type PeerCapabilities = { binOut?: boolean; env2?: boolean; fragCtl?: boolean; hb?: boolean };
+type PeerCapabilities = { binOut?: boolean; env2?: boolean; fragCtl?: boolean; hb?: boolean; seqCtl?: boolean };
 type BusSocket = HostEndpoint & { _rawEmit?: (...args: unknown[]) => unknown; emit: (event: string, ...args: unknown[]) => unknown };
 type AdapterConstructorInfo = Function & { id?: string; priority?: Record<string, number> };
 
@@ -64,18 +53,12 @@ function defersWsAdapter(host: HostEndpoint | null): boolean {
   return Boolean(host && "defersWsAdapter" in host && host.defersWsAdapter);
 }
 
-function isPeerCapabilities(value: unknown): value is PeerCapabilities {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function envelopeArgs(value: unknown): unknown[] | null {
-  return typeof value === "object" && value !== null && "args" in value && Array.isArray(value.args)
-    ? value.args
-    : null;
-}
-
-function envelopeAckId(value: unknown): unknown {
-  return typeof value === "object" && value !== null && "ackId" in value ? value.ackId : undefined;
+function isPeerCapabilities(value: unknown): value is PeerCapabilities {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 registerProtocol(WsProtocol);
@@ -95,7 +78,6 @@ export class ProtocolManager {
   _approvalDeviceId: string | null;
   _sigBuffer: SignalingMessage[];
   _adapters: Map<string, ProtocolAdapter>;
-  _buffer: BufferedControl[];
   _binOut: boolean;
   _stats: AdapterStats;
   _statsTimer: ReturnType<typeof setInterval>;
@@ -107,11 +89,8 @@ export class ProtocolManager {
   // bumped on every state change.
   _adapterCache: Map<string, { adapter: ProtocolAdapter | null; gen: number }>;
   _adapterGen: number;
-  // Output the carrier refused for backpressure — drained when the socket frees up.
-  _outputQueue: QueuedOutput[];
-  _outputQueueBytes: number;
-  _outputDrainTimer: ReturnType<typeof setTimeout> | null;
-  _outputOverflowLogged: boolean;
+  // Pending retry of the ring's unsent tail after a carrier refusal.
+  _shipRetryTimer: ReturnType<typeof setTimeout> | null;
   // Sessions this peer subscribed to for live output. null = never announced
   // (legacy client) → it keeps receiving every session, as before.
   _outputSubs: Set<string> | null;
@@ -122,6 +101,12 @@ export class ProtocolManager {
   declare _closed: boolean;
   declare _deadTimer: ReturnType<typeof setTimeout> | null;
   declare _onDead: (() => void) | null;
+  declare _pendingAcks?: Map<string, (...args: unknown[]) => unknown>;
+  _peerSeqCtl: boolean;
+  _seqEpoch: string;
+  _outLog: ReturnType<typeof createOutboundLog>;
+  _seqStats: { dupes: number; replayed: number; gaps: number };
+  _intakeSeq: ReturnType<typeof createIntake<InboundEnvelope>>;
 
   constructor(socket: HostEndpoint | null, config: ProtocolConfig) {
     const profileId = config.enableWebRTC ? "remoteDesktop" : "clientApp";
@@ -149,7 +134,6 @@ export class ProtocolManager {
     this._sigBuffer = [];
 
     this._adapters = new Map();
-    this._buffer = [];
     this._binOut = false;
     this._stats = { binChunks: 0, b64Chunks: 0, sentRtc: 0, sentWs: 0, binAnnounced: false, env2Announced: false };
     this._statsTimer = setInterval(() => this._reportStats(), 60_000);
@@ -159,11 +143,25 @@ export class ProtocolManager {
     this._rtcPendingSince = new Map();
     this._adapterCache = new Map();
     this._adapterGen = 0;
-    this._outputQueue = [];
-    this._outputQueueBytes = 0;
-    this._outputDrainTimer = null;
-    this._outputOverflowLogged = false;
+    this._shipRetryTimer = null;
     this._outputSubs = null;
+
+    // Sequenced control stream: outbound replay ring + one-door inbound sequencer.
+    this._peerSeqCtl = false;
+    this._seqEpoch = newEpoch();
+    this._outLog = createOutboundLog({ maxBytes: SEQ_CTL.ringMaxBytes, maxEntries: SEQ_CTL.maxEntries });
+    this._seqStats = { dupes: 0, replayed: 0, gaps: 0 };
+    this._intakeSeq = createIntake<InboundEnvelope>({
+      holdMax: SEQ_CTL.holdMax,
+      gapDeadlineMs: SEQ_CTL.gapDeadlineMs,
+      deliver: (env) => this._deliver(env),
+      requestGap: (from, to) => this._sendStreamEvent(STREAM_EVENTS.GAP, { from, to }),
+      onLoss: (from, to) => {
+        this._seqStats.gaps++;
+        logger.warn(`[seq] skip lost ${from}..${to} peer=${this._deviceId?.slice(0, 12) || "?"}`);
+      },
+      onDupe: () => { this._seqStats.dupes++; }
+    });
   }
 
   get type(): "dc" | "ws" {
@@ -269,15 +267,14 @@ export class ProtocolManager {
     this._sendControl(event, args);
   }
 
-  /** Broadcast event across all ready carriers. */
+  /** Broadcast event across all ready carriers. The sequenced stream already
+   *  guarantees delivery (ring replay + peer dedupe), so this is now a plain
+   *  send through the one door — the old every-carrier fan-out is exactly what
+   *  duplicated output before, and dedupe made it redundant. Returns true: the
+   *  stream owns the message even when no carrier is up this instant. */
   emitEverywhere(event: string, ...args: unknown[]): boolean {
-    let sent = 0;
-    for (const a of this._adapters.values()) {
-      if (!a.ready) continue;
-      try { if (a.send(CHANNELS.control, { event, args })) sent++; } catch {}
-    }
-    logger.debug(`[diag] emitEverywhere ${event} → sent on ${sent} carrier(s)`);
-    return sent > 0;
+    this._sendControl(event, args);
+    return true;
   }
 
   /** Recreate RTC adapter and signaling handler. */
@@ -325,10 +322,8 @@ export class ProtocolManager {
     clearInterval(this._statsTimer);
     if (this._deadTimer) clearTimeout(this._deadTimer);
     this._deadTimer = null;
-    if (this._outputDrainTimer) clearTimeout(this._outputDrainTimer);
-    this._outputDrainTimer = null;
-    this._outputQueue = [];
-    this._outputQueueBytes = 0;
+    if (this._shipRetryTimer) clearTimeout(this._shipRetryTimer);
+    this._shipRetryTimer = null;
     this._invalidateAdapterCache();
     try { this._offGlobalSig?.(); } catch {}
     this._offGlobalSig = null;
@@ -339,7 +334,8 @@ export class ProtocolManager {
       try { inst.disconnect(); } catch {}
     }
     this._adapters.clear();
-    this._buffer = [];
+    this._outLog.clear();
+    this._intakeSeq.reset();
   }
 
   /** Route socket.emit through ProtocolManager control channel. */
@@ -452,13 +448,17 @@ export class ProtocolManager {
     this._invalidateAdapterCache();
     logger.debug(`${adapterId}→${state} (carriers: ${[...this._adapters.entries()].map(([id, a]) => `${id}=${a.ready ? "ready" : a.state}`).join(" ")})`);
     pushTransportState();
+    // No carrier = freeze gap deadlines; they re-arm (and re-ask) on reconnect.
+    this._intakeSeq.setPaused(!this.hasReadyAdapter());
     if (state === ADAPTER_STATE.open) {
       if (this._deadTimer) clearTimeout(this._deadTimer);
       this._deadTimer = null;
       this._flushBuffer();
-      this._drainOutput();
       return;
     }
+    // A lane died — replay the unconfirmed window on whatever is left (lane
+    // switch). "degraded" (transient ICE blip) must not trigger a full re-send.
+    if (state === ADAPTER_STATE.closed) this._flushBuffer();
     if (state === ADAPTER_STATE.closed && adapterId === "rtc"
       && defersWsAdapter(this._host) && !this._adapters.get("ws")?.ready) {
       if (this._deadTimer) clearTimeout(this._deadTimer);
@@ -536,108 +536,89 @@ export class ProtocolManager {
     return Boolean(this._pickAdapter(CHANNELS.control) || this._pickAdapter(CHANNELS.binary));
   }
 
+  /** Application-facing send: log in the replay ring, then ship the unsent tail. */
   _sendControl(event: string, args: unknown[], ackId?: string | null): void {
-    const adapter = this._pickAdapter(CHANNELS.control);
-    if (!adapter) {
-      if (event === "output") this._enqueueOutput(args[0], ackId);
-      else {
-        this._buffer.push({ event, args, ackId });
-        if (this._buffer.length > this._maxControlBuffer) this._buffer.shift();
-      }
+    // Stream control is logged too, so an ack or a gap request survives a carrier swap.
+    if (event === STREAM_EVENTS.ACK || event === STREAM_EVENTS.GAP || event === STREAM_EVENTS.GAP_MISS) {
+      this._sendStreamEvent(event, args?.[0], ackId);
       return;
     }
     this._legacyB64Down(event, args);
-    if (event === "output") {
-      const st = this._stats;
-      const firstArg = args[0];
-      if (firstArg !== null && typeof firstArg === "object" && "enc" in firstArg && firstArg.enc === "bin") {
-        st.binChunks++;
-        if (!st.binAnnounced) {
-          st.binAnnounced = true;
-          const sessionId = "sessionId" in firstArg ? firstArg.sessionId : undefined;
-          logger.info(`[binout] FIRST binary output chunk sent → ${sessionId}`);
-        }
-      } else st.b64Chunks++;
-    }
-    // A backlog already exists: appending behind it preserves byte order (xterm
-    // depends on it), so never jump the queue with a fresh slice.
-    if (event === "output" && this._outputQueue.length) {
-      this._enqueueOutput(args[0], ackId);
-      return;
-    }
-    if (this._trySendControl(adapter, event, args, ackId)) return;
-    // Output is lossless: hold it until the carrier drains. Everything else is
-    // small and idempotent enough for the bounded buffer below.
-    if (event === "output") {
-      this._enqueueOutput(args[0], ackId);
-      return;
-    }
-    this._buffer.push({ event, args, ackId });
-    if (this._buffer.length > this._maxControlBuffer) this._buffer.shift();
+    this._countOutput(event, args);
+    this._outLog.append({ event, args, ackId });
+    this._ship();
   }
 
-  /** One send attempt on the chosen carrier, with the RTC→WS retry the old path had. */
-  _trySendControl(adapter: ProtocolAdapter, event: string, args: unknown[], ackId?: string | null): boolean {
-    if (adapterInfo(adapter).id === "rtc") {
+  /**
+   * One door for every send: drain the ring's unsent tail on the best carrier.
+   * A refusal stops the drain and the next carrier event resumes it.
+   */
+  _ship(): void {
+    const adapter = this._pickAdapter(CHANNELS.control);
+    if (!adapter) return;
+    for (const queued of this._outLog.unsentList()) {
+      if (!this._sendOn(adapter, queued)) {
+        // WS refuses output under backpressure with no carrier event to follow — retry on a timer.
+        this._scheduleShipRetry();
+        return;
+      }
+      this._outLog.markSent(queued.sq);
+    }
+  }
+
+  _scheduleShipRetry(): void {
+    if (this._shipRetryTimer || this._closed) return;
+    this._shipRetryTimer = setTimeout(() => {
+      this._shipRetryTimer = null;
+      this._ship();
+    }, SHIP_RETRY_MS);
+    this._shipRetryTimer.unref?.();
+  }
+
+  _countOutput(event: string, args: unknown[]): void {
+    if (event !== "output") return;
+    const st = this._stats;
+    const firstArg = args[0];
+    if (firstArg !== null && typeof firstArg === "object" && "enc" in firstArg && firstArg.enc === "bin") {
+      st.binChunks++;
+      if (!st.binAnnounced) {
+        st.binAnnounced = true;
+        const sessionId = "sessionId" in firstArg ? firstArg.sessionId : undefined;
+        logger.info(`[binout] FIRST binary output chunk sent → ${sessionId}`);
+      }
+    } else st.b64Chunks++;
+  }
+
+  /** One envelope on the best carrier, stamped with seq/epoch/watermark. */
+  _sendOn(adapter: ProtocolAdapter, env: SequencedEntry): boolean {
+    const wire = {
+      event: env.event,
+      args: env.args || [],
+      ackId: env.ackId ?? null,
+      sq: env.sq ?? null,
+      ep: this._seqEpoch,
+      rs: this._intakeSeq.applied
+    };
+    try {
+      if (adapterInfo(adapter).id === "ws") {
+        // socket.io carries no envelope fields — wrap it, and only for a peer that
+        // announced seq control (an old client would treat it as a stray event).
+        this._stats.sentWs++;
+        if (!this._peerSeqCtl) return Boolean(adapter.send(CHANNELS.control, { event: env.event, args: env.args }));
+        return Boolean(adapter.send(CHANNELS.control, { event: STREAM_EVENTS.ENV, args: [wire] }));
+      }
       this._stats.sentRtc++;
-      if (adapter.send(CHANNELS.control, { event, args, ackId })) return true;
-      const retry = this._pickAdapter(CHANNELS.control);
-      if (retry && retry !== adapter && retry.send(CHANNELS.control, { event, args, ackId })) return true;
+      return Boolean(adapter.send(CHANNELS.control, wire));
+    } catch (err) {
+      logger.warn(`send ${env.event} failed: ${errorMessage(err)}`);
       return false;
     }
-    this._stats.sentWs++;
-    return Boolean(adapter.send(CHANNELS.control, { event, args }));
   }
 
-  _enqueueOutput(payload: unknown, ackId?: string | null): void {
-    // The no-adapter path enqueues before _sendControl's own downgrade, and the drain sends as-is.
-    const args = [payload];
-    this._legacyB64Down("output", args);
-    payload = args[0];
-    const bytes = outputPayloadBytes(payload);
-    this._outputQueue.push({ payload, ackId, bytes });
-    this._outputQueueBytes += bytes;
-    if (this._outputQueueBytes > OUTPUT_QUEUE_MAX_BYTES) {
-      if (!this._outputOverflowLogged) {
-        this._outputOverflowLogged = true;
-        logger.warn(
-          `output backlog ${this._outputQueueBytes >> 20}MB over cap — dropping oldest slices for peer=${this._deviceId?.slice(0, 12)} (client recovers via seq gap fetch)`
-        );
-      }
-      while (this._outputQueueBytes > OUTPUT_QUEUE_MAX_BYTES && this._outputQueue.length > 1) {
-        const dropped = this._outputQueue.shift();
-        if (!dropped) break;
-        this._outputQueueBytes -= dropped.bytes;
-      }
-    }
-    this._scheduleOutputDrain();
-  }
-
-  _scheduleOutputDrain(): void {
-    if (this._outputDrainTimer || !this._outputQueue.length || this._closed) return;
-    this._outputDrainTimer = setTimeout(() => {
-      this._outputDrainTimer = null;
-      this._drainOutput();
-    }, OUTPUT_DRAIN_MS);
-    this._outputDrainTimer.unref?.();
-  }
-
-  /** Push the held output while the carrier accepts it; stop at the first refusal. */
-  _drainOutput(): void {
-    if (this._closed || !this._outputQueue.length) return;
-    const adapter = this._pickAdapter(CHANNELS.control);
-    if (!adapter) {
-      this._scheduleOutputDrain();
-      return;
-    }
-    while (this._outputQueue.length) {
-      const next = this._outputQueue[0];
-      if (!this._trySendControl(adapter, "output", [next.payload], next.ackId)) break;
-      this._outputQueue.shift();
-      this._outputQueueBytes -= next.bytes;
-    }
-    if (this._outputQueue.length) this._scheduleOutputDrain();
-    else this._outputOverflowLogged = false;
+  /** Stream-owned event (ack, gap request/notice) — logged, so it survives a swap. */
+  _sendStreamEvent(event: string, arg?: unknown, ackId?: string | null): void {
+    this._outLog.append({ event, args: arg === undefined ? [] : [arg], ackId: ackId ?? null });
+    this._ship();
   }
 
   /** Downgrade binary output to base64 for peers without caps.binOut. */
@@ -661,43 +642,122 @@ export class ProtocolManager {
     st.binChunks = 0; st.b64Chunks = 0; st.sentRtc = 0; st.sentWs = 0;
   }
 
+  /** A carrier event — replay the unconfirmed window (lane switch loses nothing),
+   *  then resume gap repair. The peer's sequencer dedupes what it already had. */
   _flushBuffer(): void {
-    if (!this._buffer.length) return;
     const adapter = this._pickAdapter(CHANNELS.control);
     if (!adapter) return;
-    const queued = this._buffer.splice(0);
-    for (const { event, args, ackId } of queued) this._sendControl(event, args, ackId);
-    this._drainOutput();
+    this._intakeSeq.setPaused(false);
+    for (const queued of this._outLog.replayList()) {
+      if (!this._sendOn(adapter, queued)) {
+        this._scheduleShipRetry();
+        return;
+      }
+      this._outLog.markSent(queued.sq);
+    }
   }
 
-  /** Dispatch incoming message from RTC or WS. */
+  /** Dispatch incoming message from RTC or WS. Every envelope goes through the
+   *  sequencer — including stream events, so seq continuity is never skipped
+   *  (a hole only stream events could have filled would NACK forever). */
   _dispatch(event: string, payload: unknown, source: string, wsArgs?: unknown[]): void {
-    if (event === "caps") {
-      const capsPayload = source === "rtc" ? envelopeArgs(payload)?.[0] : (wsArgs?.[0] ?? payload);
-      if (isPeerCapabilities(capsPayload)) {
-        if (capsPayload.binOut) this._binOut = true;
-        this._peerCaps = capsPayload;
-        this._adapters.get("rtc")?.setPeerCaps?.(this._peerCaps);
-      }
+    // WS carries the envelope wrapper; RTC carries the same fields inline.
+    const wrapped = source !== "rtc" && event === STREAM_EVENTS.ENV;
+    const raw = source === "rtc"
+      ? payload
+      : (wrapped ? wsArgs?.[0] : { event, args: wsArgs, ackId: null });
+    if (!isRecord(raw) || typeof raw.event !== "string" || !raw.event) return;
+    const env = raw as InboundEnvelope;
+    // Who already dispatched this to socket.io handlers: RTC and the __env
+    // wrapper bypass socket.io's pipeline; a plain WS event on a REAL socket
+    // went through it (and socket.use) — invoking handlers again would double-fire.
+    env._manual = source === "rtc" || wrapped;
+    if (Number.isInteger(env.rs)) this._outLog.setApplied(env.rs);
+    // A peer that speaks the stream is armed from its first stamped envelope, so
+    // the transition to caps never produces a false gap.
+    if (Number.isInteger(env.sq) && !this._intakeSeq.armed && this._peerSeqCtl) this._intakeSeq.arm();
+    this._intakeSeq.push(env);
+  }
+
+  _onCaps(caps: unknown): void {
+    if (!isPeerCapabilities(caps)) return;
+    if (caps.binOut) this._binOut = true;
+    if (caps.seqCtl && !this._peerSeqCtl) {
+      this._peerSeqCtl = true;
+      logger.info(`[seq] peer=${this._deviceId?.slice(0, 12) || "?"} announced seqCtl → stream armed`);
     }
-    if (source === "rtc") {
-      const args = [...(envelopeArgs(payload) ?? [])];
-      const ackId = envelopeAckId(payload);
-      if (ackId) {
-        args.push((...resp: unknown[]) => this._sendAck(ackId, resp));
+    this._peerCaps = caps;
+    this._adapters.get("rtc")?.setPeerCaps?.(this._peerCaps);
+  }
+
+  /** Deliver one envelope to its handlers exactly once (sequencer output). */
+  _deliver(env: InboundEnvelope): void {
+    switch (env.event) {
+      case STREAM_EVENTS.ACK:
+        this._dispatchAck(env);
+        return;
+      case STREAM_EVENTS.GAP:
+        this._serveGap(env.args?.[0] as GapRange | undefined);
+        return;
+      case STREAM_EVENTS.GAP_MISS:
+        this._intakeSeq.gapMissed((env.args?.[0] as GapRange | undefined)?.from as number);
+        return;
+      case "caps":
+        // Metadata first, then fall through — SessionHandler listens for "caps"
+        // (fragOut negotiation) exactly like any application event.
+        this._onCaps(env.args?.[0] ?? env);
+        break;
+      default:
+        break;
+    }
+    const args: unknown[] = Array.isArray(env.args) ? [...env.args] : [];
+    const ackId = env.ackId;
+    if (ackId) args.push((...resp: unknown[]) => this._sendAck(ackId, resp));
+    // HostBus (virtual) is always manual; a real socket.io socket dispatched
+    // plain WS events itself — only RTC/__env-carried ones need the handoff.
+    const isBus = Boolean(this._host && "dispatchAny" in this._host);
+    if (env._manual || isBus) {
+      // Manual invocation bypasses socket.io's pipeline, and onAny fires BEFORE
+      // socket.use — so the admission rule must be applied HERE, not left to
+      // socket.io. HostBus.listeners() already filters itself.
+      const data = this._host?.data as ConnectionData | undefined;
+      if (!isBus && !data?.localUi) {
+        const conn = data?.conn;
+        const allowed = conn ? conn.allows(env.event) : AUTH_EVENTS.has(env.event);
+        if (!allowed) {
+          logger.warn(`[seq] drop unapproved event=${env.event} peer=${this._deviceId?.slice(0, 12) || "?"}`);
+          return;
+        }
       }
-      const fns = this._host?.listeners?.(event) || [];
+      const fns = this._host?.listeners?.(env.event) || [];
       for (const fn of fns) fn(...args);
-      this._dispatchAny(this._host, event, args[0]);
+      this._dispatchAny(this._host, env.event, args[0]);
+    }
+  }
+
+  _dispatchAck(env: InboundEnvelope): void {
+    if (!env.ackId) return;
+    const target = this._pendingAcks?.get(env.ackId);
+    if (!target) return;
+    this._pendingAcks?.delete(env.ackId);
+    target(...(env.args || []));
+  }
+
+  /** Peer asked for [from..to] from our replay ring. */
+  _serveGap({ from, to }: GapRange = {}): void {
+    const range = this._outLog.range(from, to);
+    if (!range) {
+      this._sendStreamEvent(STREAM_EVENTS.GAP_MISS, { from });
       return;
     }
-    // Plain socket.io sockets already run their own listeners; only HostBus needs this manual dispatch.
-    if (this._host && "dispatchAny" in this._host) {
-      const fns = this._host.listeners?.(event) || [];
-      const args = wsArgs || [payload];
-      for (const fn of fns) fn(...args);
-      this._dispatchAny(this._host, event, payload);
+    const adapter = this._pickAdapter(CHANNELS.control);
+    if (!adapter) return;
+    let n = 0;
+    for (const env of range) {
+      if (!this._sendOn(adapter, env)) break;
+      n++;
     }
+    this._seqStats.replayed += n;
   }
 
   _dispatchAny(host: HostEndpoint | null, event: string, payload: unknown): void {
@@ -711,11 +771,12 @@ export class ProtocolManager {
     for (const fn of fns) fn(msg.buffer);
   }
 
-  _sendAck(ackId: unknown, resp: unknown[]): void {
-    const adapter = this._adapters.get("rtc");
-    if (adapter?.ready && adapter.send(CHANNELS.control, { event: "__ack", args: resp, ackId })) return;
-    const ws = this._adapters.get("ws");
-    if (ws?.ready) ws.send(CHANNELS.control, { event: "__ack", args: resp, ackId });
+  /** Ack for an inbound request. Sequenced like everything else, so a carrier
+   *  dying mid-answer re-sends it instead of leaving the peer to time out. */
+  _sendAck(ackId: string, resp: unknown[]): void {
+    // args = resp spread, matching the old __ack wire shape (cb(...resp)).
+    this._outLog.append({ event: STREAM_EVENTS.ACK, args: Array.isArray(resp) ? resp : [resp], ackId });
+    this._ship();
   }
 
   _sendSignaling(msg: SignalingMessage): void {

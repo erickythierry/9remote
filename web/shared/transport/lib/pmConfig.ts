@@ -1,7 +1,10 @@
-import { TRANSPORT_PROFILES, RTC_RESTART } from "@/shared/constants/transport";
+import { TRANSPORT_PROFILES, RTC_RESTART, SEQ_CTL } from "@/shared/constants/transport";
 import { randomTag } from "./controlRouting";
 import { IS_SELF_HOSTED } from "@/shared/constants/API";
 import type { ProtocolManagerContext, TransportProfile } from "../types";
+import { createOutboundLog, createIntake, newEpoch, STREAM_EVENTS } from "../seqStream.js";
+import { termLog } from "@/shared/utils/termLog.js";
+import { deliver } from "./pmMessaging.js";
 
 // Legacy wsConfig/rtcConfig → the unified shape the manager runs on.
 // Pure: no timers, no listeners, no adapters.
@@ -76,17 +79,17 @@ export function buildConfig(wsConfig: WsConfig, rtcConfig?: RtcConfig | null) {
 
 /** Mutable runtime state, all at their session-start values. */
 export function initialState(): Pick<ProtocolManagerContext,
-  "_adapters" | "_buffer" | "_pendingAcks" | "_ackTimers" | "_ackSeq" |
+  "_adapters" | "_pendingAcks" | "_ackTimers" | "_ackSeq" |
   "_rtcRestartAttempts" | "_rtcRestartTimer" | "_rtcRestartDueAt" | "_probeAttempts" |
   "_rtcGivenUp" | "_giveUpIp" | "_lastStunProbeAt" | "_rejoinDebounceTimer" |
   "_netFingerprint" | "_awaitingApproval" | "_ackTimeoutMs" | "_hiddenAt" |
   "_resumeProbeTimer" | "_probeToken" | "_probeLive" | "_connected" | "_type" |
   "_connectionMode" | "_lastWsState" | "_rawSocket" | "_onConnectFired" |
-  "_rtcSignalingHandler" | "_sig" | "_sigDestroyed" | "_sigBuffer" | "_wsFallbackTimer"> {
+  "_rtcSignalingHandler" | "_sig" | "_sigDestroyed" | "_sigBuffer" | "_wsFallbackTimer" |
+  "_peerSeqCtl" | "_seqEpoch" | "_outLog" | "_intakeSeq"> {
   return {
     _adapters: new Map(),   // id → adapter instance
-    _buffer: [],            // pending control sends when no adapter ready
-    _pendingAcks: new Map(), // ackId → callback (RTC ack)
+    _pendingAcks: new Map(), // ackId → callback (carrier-agnostic)
     _ackTimers: new Map(),  // ackId → timeout (zombie detection)
     _ackSeq: 0,
 
@@ -135,6 +138,25 @@ export function initialState(): Pick<ProtocolManagerContext,
     // its offer before the tunnel WS or DO relay finished connecting). Flushed
     // the moment either carrier opens.
     _sigBuffer: [],
-    _wsFallbackTimer: null
+    _wsFallbackTimer: null,
+
+    // Sequenced control stream — outbound replay ring + one-door inbound
+    // sequencer. See seqStream.ts; armed once the host announces caps.seqCtl.
+    _peerSeqCtl: false,
+    _seqEpoch: newEpoch(),
+    _outLog: createOutboundLog({ maxBytes: SEQ_CTL.ringMaxBytes, maxEntries: SEQ_CTL.maxEntries }),
+    _intakeSeq: null // built by the PM constructor (needs `deliver`, which needs the PM)
   };
+}
+
+/** Sequencer factory — separated so the PM can bind its own deliver(). */
+export function createIntakeFor(pm: ProtocolManagerContext) {
+  return createIntake({
+    holdMax: SEQ_CTL.holdMax,
+    gapDeadlineMs: SEQ_CTL.gapDeadlineMs,
+    deliver: (env: Parameters<typeof deliver>[1]) => deliver(pm, env),
+    requestGap: (from: number, to: number) => pm._sendStreamEvent(STREAM_EVENTS.GAP, { from, to }),
+    onLoss: (from: number, to: number) => { pm._seqLosses = (pm._seqLosses || 0) + 1; termLog("switch", `seq skipped ${from}..${to} (ring evicted)`); },
+    onDupe: () => { pm._seqDupes = (pm._seqDupes || 0) + 1; }
+  });
 }

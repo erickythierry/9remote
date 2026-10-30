@@ -10,11 +10,11 @@ import { pickAdapter } from "./lib/controlRouting";
 import { nextRestartStep, restartTimerAction, restartRtcAction, peerDeadline } from "./lib/rtcRecoveryPolicy";
 import { attachWatchers, kickWsZombie } from "./lib/pmWatchers";
 import { handleWsStateChange, handleRtcStateChange } from "./lib/adapterStateHandlers";
-import { buildConfig, initialState } from "./lib/pmConfig";
+import { buildConfig, initialState, createIntakeFor } from "./lib/pmConfig";
 import { initSignalingClient, handleApprovalSignal, onSignalingReady, sendSignaling, flushSigBuffer, refreshTunnelUrl } from "./lib/pmSignaling";
-import { sendControl, flushBuffer, dispatch, onBinary, scheduleAckTimeout } from "./lib/pmMessaging";
+import { sendControl, flushBuffer, dispatch, onBinary, scheduleAckTimeout, sendStreamEvent } from "./lib/pmMessaging";
 import { handleDeviceAuthEvent, maybeSendTailProof, DEVICE_AUTH_EVENTS } from "./lib/deviceTrust";
-import type { AdapterContext, ClientBus, ControlEnvelope, ProtocolAdapter, ProtocolManagerContext, SignalingMessage, TransportAuth, TransportCallbacks, TransportChannel, TransportProfile } from "./types";
+import type { AdapterContext, ClientBus, ProtocolAdapter, ProtocolManagerContext, SignalingMessage, TransportAuth, TransportCallbacks, TransportChannel, TransportProfile } from "./types";
 import type { RtcConfig, WsConfig } from "./lib/pmConfig";
 
 registerProtocol(WsProtocol);
@@ -27,7 +27,6 @@ export class ProtocolManager implements ProtocolManagerContext {
   declare _rtcCallbacks: TransportCallbacks;
   declare _peerId: string;
   declare _adapters: Map<string, ProtocolAdapter>;
-  declare _buffer: ControlEnvelope[];
   declare _pendingAcks: Map<string, (...args: unknown[]) => unknown>;
   declare _ackTimers: Map<string, ReturnType<typeof setTimeout>>;
   declare _ackSeq: number;
@@ -66,6 +65,12 @@ export class ProtocolManager implements ProtocolManagerContext {
   declare busRef: { current: ClientBus };
   declare _watchers: { visibilityHandler: () => void; detach: () => void } | null;
   declare _tailProofSent?: number;
+  declare _peerSeqCtl: boolean;
+  declare _seqEpoch: string;
+  declare _outLog: ProtocolManagerContext["_outLog"];
+  declare _intakeSeq: ProtocolManagerContext["_intakeSeq"];
+  declare _seqLosses?: number;
+  declare _seqDupes?: number;
 
   constructor(wsConfig: WsConfig, rtcConfig?: RtcConfig | null) {
     const { profile, auth, wsCallbacks, rtcCallbacks, peerId } = buildConfig(wsConfig, rtcConfig);
@@ -75,6 +80,8 @@ export class ProtocolManager implements ProtocolManagerContext {
     this._rtcCallbacks = rtcCallbacks;
     this._peerId = peerId;
     Object.assign(this, initialState());
+    // Inbound sequencer needs this PM's deliver(); build after state exists.
+    this._intakeSeq = createIntakeFor(this);
 
     // Outlives carriers so app listeners persist across carrier switches.
     this._bus = createClientBus(this);
@@ -306,7 +313,9 @@ export class ProtocolManager implements ProtocolManagerContext {
     }
     this._adapters.clear();
     this._bus.clear();
-    this._buffer = [];
+    this._intakeSeq?.reset();
+    this._outLog?.clear();
+    this._peerSeqCtl = false;
     this._connected = false;
     this._rawSocket = null;
     this._disarmRestart();
@@ -316,6 +325,14 @@ export class ProtocolManager implements ProtocolManagerContext {
     this._rtcGivenUp = false;
     this._giveUpIp = null;
     this._lastStunProbeAt = 0;
+    // The PM itself is going away — now (and only now) pending acks are a real
+    // failure: no carrier will ever deliver the reply.
+    for (const [ackId, cb] of this._pendingAcks) {
+      try { cb({ error: "disconnected" }); } catch {}
+      const t = this._ackTimers.get(ackId);
+      if (t) clearTimeout(t);
+    }
+    this._pendingAcks.clear();
     for (const t of this._ackTimers.values()) clearTimeout(t);
     this._ackTimers.clear();
   }
@@ -369,7 +386,11 @@ export class ProtocolManager implements ProtocolManagerContext {
         this._wsCallbacks.onDisconnect?.(`${adapterId}-${state}`);
       }
     }
-    this._flushBuffer();
+    // Full replay only on a lane actually (re)opening or dying — a transient
+    // "degraded" (ICE blip) must not re-send the unconfirmed window every time.
+    if (state === ADAPTER_STATE.open || state === ADAPTER_STATE.closed) this._flushBuffer();
+    // No carrier = freeze gap deadlines; they re-arm (and re-ask) on reconnect.
+    this._intakeSeq?.setPaused(!ready);
   }
 
   // Debounce rejoin on carrier reconnect to allow pending RTC connection to settle first.
@@ -420,6 +441,15 @@ export class ProtocolManager implements ProtocolManagerContext {
     return pickAdapter(this._adapters, this._profile, channel);
   }
 
+  /** True once the host speaks the sequenced stream (caps.seqCtl). */
+  _seqActive() {
+    return this._peerSeqCtl === true;
+  }
+
+  _sendStreamEvent(event: string, arg?: unknown, ackId: string | null = null) {
+    sendStreamEvent(this, event, arg, ackId);
+  }
+
   _sendControl(event: string, args: unknown[]) {
     sendControl(this, event, args);
   }
@@ -436,7 +466,7 @@ export class ProtocolManager implements ProtocolManagerContext {
     onBinary(this, msg);
   }
 
-  _scheduleAckTimeout(ackId: string, ctx?: { event: string; args: unknown[] }) {
+  _scheduleAckTimeout(ackId: string, ctx?: { event: string; args: unknown[]; ackId?: string }) {
     scheduleAckTimeout(this, ackId, ctx);
   }
 
