@@ -16,7 +16,7 @@ export interface BrowserBusContext {
 }
 
 export interface BrowserInputEvent {
-  t: "pointer" | "key" | "text" | "wheel";
+  t: "pointer" | "key" | "text" | "wheel" | "touch";
   type?: string;
   x?: number;
   y?: number;
@@ -26,6 +26,7 @@ export interface BrowserInputEvent {
   key?: string;
   modifiers?: string[];
   text?: string;
+  points?: { x: number; y: number }[];
   deltaX?: number;
   deltaY?: number;
 }
@@ -121,6 +122,9 @@ export function createEmitters(ctx: () => BrowserBusContext, st: BrowserEmitterS
     },
     emitKeyPress: (key: string, modifiers: string[] = []) => push({ t: "key", key, modifiers }),
     emitTypeText: (text: string) => push({ t: "text", text }),
+    // Raw touch forwarding (natural mobile): points are page CSS px; moves
+    // coalesce on the trailing edge like mouse moves do.
+    emitTouch: (type: string, points: { x: number; y: number }[]) => push({ t: "touch", type, points: Array.isArray(points) ? points.slice(0, 5) : [] }, { lazy: type === "move" }),
     emitScroll: (direction: string, amount = 20, horizontal = false) => {
       const px = amount * BROWSER_INPUT.wheelScale;
       const sign = direction === "down" || direction === "right" ? 1 : -1;
