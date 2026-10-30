@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef, useMemo } from "react";
+import { createPortal } from "react-dom";
 import {
   TERMINAL_KEY_POOL,
   TERMINAL_DEFAULT_BASIC,
@@ -38,7 +39,6 @@ export interface MobileKeyboardProps {
   bus?: any;
   sessionId: string;
   onExpandChange?: (expanded: boolean) => void;
-  onRefocus?: () => void;
   onRegisterTextApi?: ((api: { openTextPanel?: () => void; focus?: (opts?: any) => void } | null) => void) | null;
   platform?: string;
   onInput?: (sessionId: string) => void;
@@ -53,7 +53,6 @@ const MobileKeyboard: React.FC<MobileKeyboardProps> = ({
   bus,
   sessionId,
   onExpandChange,
-  onRefocus,
   onRegisterTextApi,
   platform,
   onInput,
@@ -421,9 +420,11 @@ const MobileKeyboard: React.FC<MobileKeyboardProps> = ({
 
   return (
     <div className="flex flex-col w-full">
-      {/* Paste Input Fallback */}
-      {showPasteInput && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-[2px] flex items-center justify-center z-[60]" onClick={() => setShowPasteInput(false)}>
+      {/* Paste Input Fallback — portaled: this strip lives under transformed pane
+          wrappers, and the overlay has to follow the visual viewport while the
+          keyboard is open, since the target input is what the user types into. */}
+      {showPasteInput && createPortal(
+        <div className="modal-overlay z-[60] bg-black/60 backdrop-blur-[2px]" onClick={() => setShowPasteInput(false)}>
           <input
             ref={pasteInputRef}
             placeholder={t("mobileKeyboard.pasteHere")}
@@ -431,7 +432,8 @@ const MobileKeyboard: React.FC<MobileKeyboardProps> = ({
             onClick={(e) => e.stopPropagation()}
             className="px-6 py-3 bg-surface-2 text-text rounded-brand focus:ring-2 focus:ring-brand-500/40 font-medium transition-all duration-150 ease-out outline-none text-center w-64"
           />
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* Expanded keyboard panel — 3 scrollable rows */}
