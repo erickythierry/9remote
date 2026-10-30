@@ -28,7 +28,7 @@ export interface AiStatusBarProps {
   isTurnRunning?: boolean;
   isDesktop?: boolean;
   onModeChange?: (mode: string) => void;
-  onNewChat?: () => void;
+  onNewChat?: (sessionId: string) => void;
 }
 
 export const AiStatusBar = memo(function AiStatusBar({
@@ -199,7 +199,7 @@ export const AiStatusBar = memo(function AiStatusBar({
 
         <button
           type="button"
-          onClick={() => { vibrate(); onNewChat?.(); }}
+          onClick={() => { vibrate(); onNewChat?.(sessionId); }}
           className="hover:text-text flex items-center transition-colors p-0.5 rounded hover:bg-surface-2"
           title="New chat"
         >

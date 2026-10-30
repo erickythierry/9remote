@@ -84,7 +84,7 @@ export interface MobileStatusStripProps {
   sessionId: string;
   fileBus?: any;
   busRef?: any;
-  onReveal?: (cwd?: string) => void;
+  onReveal?: (sessionId: string, cwd?: string) => void;
 }
 
 // Mobile strip above the keyboard input, shown only while the soft keyboard is closed.
@@ -114,7 +114,7 @@ export const MobileStatusStrip = memo(function MobileStatusStrip({ sessionId, fi
       node: onReveal ? (
         <button
           type="button"
-          onClick={() => { setPaused(true); onReveal(); }}
+          onClick={() => { setPaused(true); onReveal(sessionId, cwd); }}
           className="flex items-center gap-1 min-w-0 max-w-[120px] truncate hover:text-text transition-colors"
           title={cwd}
         >
