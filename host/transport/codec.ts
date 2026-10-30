@@ -28,10 +28,13 @@ export type TransportEnvelope = {
   event: string;
   args: CodecValue[];
   ackId?: string | null;
+  sq?: number | null;
+  ep?: string | null;
+  rs?: number | null;
 };
 type FrameBytes = ArrayBuffer | ArrayBufferView<ArrayBufferLike>;
 
-type DecodedFrameBase = { event: string; ackId: string | null };
+type DecodedFrameBase = { event: string; ackId: string | null; sq: number | null; ep: string | null; rs: number | null };
 type DecodedPlainFrame = DecodedFrameBase & {
   args: DecodedValue[];
   frag: null | undefined;
@@ -51,6 +54,9 @@ type FrameHeader = {
   event: string;
   args: EncodedValue[];
   ackId: string | null;
+  sq: number | null;
+  ep: string | null;
+  rs: number | null;
   lens: number[];
   frag?: number | null;
   part?: number;
@@ -140,13 +146,18 @@ function dropFragmentArgs(args: [BinaryMarker, ...EncodedValue[]], parts: Buffer
 }
 
 /** Serialize an envelope to the v2 binary frame. Returns a Buffer.
- *  `frag` = {id, part, parts} marks this frame as one slice of a larger envelope. */
+ *  `frag` = {id, part, parts} marks this frame as one slice of a larger envelope.
+ *  sq/ep/rs are the sequenced-stream fields — extra header keys are ignored by
+ *  older peers, so they ride unconditionally. */
 export function encodeFrame(envelope: TransportEnvelope, frag: FragmentInfo | null = null): Buffer {
   const parts: Buffer[] = [];
   const header: FrameHeader = {
     event: envelope.event,
     args: liftArgs(envelope.args || [], parts),
     ackId: envelope.ackId ?? null,
+    sq: envelope.sq ?? null,
+    ep: envelope.ep ?? null,
+    rs: envelope.rs ?? null,
     // Part byte lengths, so the reader can slice without a per-part header.
     lens: parts.map((part) => part.length),
   };
@@ -182,7 +193,7 @@ export function decodeFrame(wire: FrameBytes): DecodedFrame {
     parts.push(buf.subarray(off, off + length));
     off += length;
   }
-  const base = { event: header.event, ackId: header.ackId ?? null };
+  const base = { event: header.event, ackId: header.ackId ?? null, sq: header.sq ?? null, ep: header.ep ?? null, rs: header.rs ?? null };
   if (header.frag != null) {
     return { ...base, args: dropFragmentArgs(header.args, parts), frag: header.frag, part: header.part, parts: header.parts };
   }

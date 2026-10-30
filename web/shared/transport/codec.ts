@@ -27,12 +27,15 @@ export type TransportEnvelope = {
   event: string;
   args: CodecValue[];
   ackId?: string | null;
+  sq?: number | null;
+  ep?: string | null;
+  rs?: number | null;
 };
 
 type EncodedValue = null | undefined | boolean | number | string | EncodedValue[] | { [key: string]: EncodedValue };
 type DecodedValue = null | undefined | boolean | number | string | Uint8Array | DecodedValue[] | { [key: string]: DecodedValue };
 type BinaryMarker = { __B: number };
-type DecodedFrameBase = { event: string; args: DecodedValue[]; ackId: string | null };
+type DecodedFrameBase = { event: string; args: DecodedValue[]; ackId: string | null; sq: number | null; ep: string | null; rs: number | null };
 type DecodedPlainFrame = DecodedFrameBase & { frag: null | undefined; part: number | undefined; parts: number | undefined };
 type DecodedFragmentFrame = DecodedFrameBase & { args: [Uint8Array | null, ...DecodedValue[]]; frag: number; part: number; parts: number };
 export type DecodedFrame = DecodedPlainFrame | DecodedFragmentFrame;
@@ -42,6 +45,9 @@ type FrameHeader = {
   event: string;
   args: EncodedValue[];
   ackId: string | null;
+  sq: number | null;
+  ep: string | null;
+  rs: number | null;
   lens: number[];
   frag?: number;
   part?: number;
@@ -128,13 +134,18 @@ function liftArgs(args: CodecValue[], parts: Uint8Array[]): EncodedValue[] {
 }
 
 /** Serialize an envelope to the v2 binary frame. Returns a Uint8Array.
- *  `frag` = {id, part, parts} marks this frame as one slice of a larger envelope. */
+ *  `frag` = {id, part, parts} marks this frame as one slice of a larger envelope.
+ *  sq/ep/rs are the sequenced-stream fields — extra header keys are ignored by
+ *  older peers, so they ride unconditionally. */
 export function encodeFrame(envelope: TransportEnvelope, frag: FragmentInfo | null = null): Uint8Array {
   const parts: Uint8Array[] = [];
   const header: FrameHeader = {
     event: envelope.event,
     args: liftArgs(envelope.args || [], parts),
     ackId: envelope.ackId ?? null,
+    sq: envelope.sq ?? null,
+    ep: envelope.ep ?? null,
+    rs: envelope.rs ?? null,
     // Part byte lengths, so the reader can slice without a per-part header.
     lens: parts.map((part) => part.length),
   };
@@ -173,7 +184,7 @@ export function decodeFrame(wire: Uint8Array | ArrayBuffer): DecodedFrame {
     parts.push(buf.subarray(off, off + length));
     off += length;
   }
-  const base = { event: header.event, ackId: header.ackId ?? null };
+  const base = { event: header.event, ackId: header.ackId ?? null, sq: header.sq ?? null, ep: header.ep ?? null, rs: header.rs ?? null };
   if (header.frag != null) {
     return { ...base, args: dropFragmentArgs(header.args, parts), frag: header.frag, part: header.part, parts: header.parts };
   }
