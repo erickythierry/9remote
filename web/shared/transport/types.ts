@@ -88,6 +88,7 @@ export type ClientBus = {
   once(event: string, handler: AckCallback): void;
   listeners(event: string): AckCallback[];
   dispatch(event: string, args?: unknown[]): void;
+  readonly hostCaps: Record<string, unknown>;
   clear(): void;
   disconnect(): void;
   kickWsZombie(reason?: string): boolean;
@@ -154,6 +155,9 @@ export type ProtocolManagerContext = {
   _intakeSeq: ReturnType<typeof createIntake> | null;
   _seqLosses?: number;
   _seqDupes?: number;
+  _ackReqs: Map<string, { event: string; args: unknown[]; tries: number }>;
+  _admitQueue: string[];
+  _admitKickAt: number;
   _anyAdapterReady(): boolean;
   _pickAdapter(channel: TransportChannel): ProtocolAdapter | null;
   _sendControl(event: string, args: unknown[]): void;

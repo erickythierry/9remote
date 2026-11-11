@@ -71,6 +71,9 @@ export class ProtocolManager implements ProtocolManagerContext {
   declare _intakeSeq: ProtocolManagerContext["_intakeSeq"];
   declare _seqLosses?: number;
   declare _seqDupes?: number;
+  declare _ackReqs: ProtocolManagerContext["_ackReqs"];
+  declare _admitQueue: string[];
+  declare _admitKickAt: number;
 
   constructor(wsConfig: WsConfig, rtcConfig?: RtcConfig | null) {
     const { profile, auth, wsCallbacks, rtcCallbacks, peerId } = buildConfig(wsConfig, rtcConfig);
@@ -333,6 +336,8 @@ export class ProtocolManager implements ProtocolManagerContext {
       if (t) clearTimeout(t);
     }
     this._pendingAcks.clear();
+    this._ackReqs?.clear();
+    this._admitQueue = [];
     for (const t of this._ackTimers.values()) clearTimeout(t);
     this._ackTimers.clear();
   }

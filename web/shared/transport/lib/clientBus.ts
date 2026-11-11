@@ -9,7 +9,7 @@
 // pm must provide: _anyAdapterReady(), _sendControl(event, args), _rawSocket
 import type { AckCallback, ClientBus, ProtocolManagerContext } from "../types";
 
-type ClientBusManager = Pick<ProtocolManagerContext, "_anyAdapterReady" | "_sendControl" | "_rawSocket" | "kickWsZombie">;
+type ClientBusManager = Pick<ProtocolManagerContext, "_anyAdapterReady" | "_sendControl" | "_rawSocket" | "kickWsZombie" | "_srvCaps">;
 type BusHandler = AckCallback & { _original?: BusHandler };
 
 export function createClientBus(pm: ClientBusManager): ClientBus {
@@ -39,6 +39,9 @@ export function createClientBus(pm: ClientBusManager): ClientBus {
     _listeners: listeners,
 
     get connected() { return pm._anyAdapterReady(); },
+    // Host capabilities (srvCaps) — new-client behaviors gate on these so a version
+    // gap degrades to the old wire contract instead of misreading silence.
+    get hostCaps() { return (pm._srvCaps || {}) as Record<string, unknown>; },
     // Only a WS session has a socket id; an RTC-only session legitimately has none.
     get id() { return pm._rawSocket?.id || null; },
 

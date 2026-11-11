@@ -86,7 +86,8 @@ export function initialState(): Pick<ProtocolManagerContext,
   "_resumeProbeTimer" | "_probeToken" | "_probeLive" | "_connected" | "_type" |
   "_connectionMode" | "_lastWsState" | "_rawSocket" | "_onConnectFired" |
   "_rtcSignalingHandler" | "_sig" | "_sigDestroyed" | "_sigBuffer" | "_wsFallbackTimer" |
-  "_peerSeqCtl" | "_seqEpoch" | "_outLog" | "_intakeSeq"> {
+  "_peerSeqCtl" | "_seqEpoch" | "_outLog" | "_intakeSeq" |
+  "_ackReqs" | "_admitQueue" | "_admitKickAt"> {
   return {
     _adapters: new Map(),   // id → adapter instance
     _pendingAcks: new Map(), // ackId → callback (carrier-agnostic)
@@ -143,6 +144,10 @@ export function initialState(): Pick<ProtocolManagerContext,
     // Sequenced control stream — outbound replay ring + one-door inbound
     // sequencer. See seqStream.ts; armed once the host announces caps.seqCtl.
     _peerSeqCtl: false,
+    // Requests the host refused as not-admitted: re-sent once it says device:approved.
+    _ackReqs: new Map(),   // ackId → {event, args, tries}
+    _admitQueue: [],       // ackIds waiting for re-admission
+    _admitKickAt: 0,
     _seqEpoch: newEpoch(),
     _outLog: createOutboundLog({ maxBytes: SEQ_CTL.ringMaxBytes, maxEntries: SEQ_CTL.maxEntries }),
     _intakeSeq: null // built by the PM constructor (needs `deliver`, which needs the PM)
