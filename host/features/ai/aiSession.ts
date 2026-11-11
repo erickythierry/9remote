@@ -308,6 +308,7 @@ export class AiSession {
   history: any[];
   seqCounter: number;
   logEpoch: number;
+  lastDoorRefreshAt?: number;
   persisting: boolean;
   persistAgain: boolean;
   persistTimer: NodeJS.Timeout | null;
