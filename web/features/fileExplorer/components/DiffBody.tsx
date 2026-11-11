@@ -54,13 +54,13 @@ export default function DiffBody({ diff, compact = false, className = "" }: Diff
     return (
       <div
         ref={containerRef}
-        className={`diff-themed bg-editor-bg ${compact ? "diff-themed-compact" : "rounded"} overflow-hidden text-sm ${className}`}
+        className={`diff-themed select-text bg-editor-bg ${compact ? "diff-themed-compact" : "rounded"} overflow-hidden text-sm ${className}`}
       />
     );
   }
 
   return (
-    <div className={`w-full max-w-full min-h-full bg-editor-bg overflow-hidden font-mono leading-[1.6] ${compact ? "text-[10px] leading-[1.45]" : "rounded-lg border border-border text-[12.5px]"} ${className}`}>
+    <div className={`w-full max-w-full min-h-full select-text bg-editor-bg overflow-hidden font-mono leading-[1.6] ${compact ? "text-[10px] leading-[1.45]" : "rounded-lg border border-border text-[12.5px]"} ${className}`}>
       {rows.map((row: any, i: number) => {
         if (row.type === "file") {
           return <div key={i} className="px-3 py-2 bg-surface-2 text-text font-semibold break-all">{row.text}</div>;
