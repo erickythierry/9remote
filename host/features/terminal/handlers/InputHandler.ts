@@ -1,3 +1,4 @@
+import { errorMessage } from "../../../lib/errorMessage.js";
 import * as daemonClient from "../ptyDaemonClient.js";
 import { UPLOAD_DIR, saveSessionMetadata } from "../ptyHelper.js";
 import { getConversation, setSessionAgent, setConversationId, setLastPrompt } from "../statusManager.js";
@@ -24,7 +25,7 @@ const INPUT_LINE_CAP = 256;
 const inputLines = new Map(); // sessionId -> partial line since last Enter
 
 type InputSocket = {
-  on(event: "input", listener: (payload: { sessionId: string; data: string }) => void): unknown;
+  on(event: "input", listener: (payload: { sessionId: string; data: string }, cb?: (result: { ok: boolean; error?: string }) => void) => void): unknown;
   on(event: "resize", listener: (payload: { sessionId: string; cols: number; rows: number }) => void): unknown;
   on(event: "session-resume", listener: (payload: { sessionId: string }) => void): unknown;
   on(event: "upload-file", listener: (payload: { sessionId: string; filename: string; size: number; content: string }) => void): unknown;
@@ -98,13 +99,27 @@ function applyResize(sessions: Map<string, TerminalSessionState>, sessionId: str
 
 export function setupInputHandlers(socket: unknown, sessions: Map<string, TerminalSessionState>): void {
   const eventSocket = socket as InputSocket;
-  eventSocket.on("input", ({ sessionId, data }) => {
-    if (!sessionId) return;
+  // cb is optional: per-keystroke passthrough never passes one; composed sends from the
+  // mobile input box do, so a dead carrier can surface as "not sent" instead of a swallow.
+  eventSocket.on("input", ({ sessionId, data }, cb) => {
+    if (!sessionId) return cb?.({ ok: false, error: "no-session-id" });
     const session = sessions.get(sessionId);
-    if (!session) return;
+    if (!session) return cb?.({ ok: false, error: "no-session" });
     trackLaunchLine(sessionId, data);
-    if (session.daemon && daemonClient.isConnected()) return daemonClient.sendInput(sessionId, data);
-    if (session.pty) session.pty.write(Buffer.isBuffer(data) ? data.toString("utf-8") : data);
+    if (session.daemon && daemonClient.isConnected()) {
+      // sendInput is fire-and-forget over the unix socket: a truthy return means the
+      // write was accepted — the strongest landed-signal this path can give.
+      const written = daemonClient.sendInput(sessionId, data);
+      return cb?.(written ? { ok: true } : { ok: false, error: "daemon-write-failed" });
+    }
+    if (session.pty) {
+      try {
+        session.pty.write(Buffer.isBuffer(data) ? data.toString("utf-8") : data);
+        cb?.({ ok: true });
+      } catch (e) {
+        return cb?.({ ok: false, error: errorMessage(e) || "write-failed" });
+      }
+    }
   });
 
   eventSocket.on("resize", ({ sessionId, cols, rows }) => {
