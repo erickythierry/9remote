@@ -48,7 +48,7 @@ export default function SelectionActionButton({
 
   return (
     <div
-      className="card-elev fixed z-[60] flex items-center gap-0.5 p-1 shadow-lg -translate-x-1/2"
+      className="menu-popover fixed z-[60] flex items-center gap-0.5 p-1 -translate-x-1/2"
       style={{ top, left: `clamp(${SELECTION_BAR.edgePx}px, ${position?.x ?? 0}px, calc(100vw - ${SELECTION_BAR.edgePx}px))` }}
       onMouseDown={(e) => { e.preventDefault(); e.stopPropagation(); }}
       onTouchStart={(e) => e.stopPropagation()}
