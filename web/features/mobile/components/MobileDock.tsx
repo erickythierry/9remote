@@ -52,7 +52,7 @@ export default function MobileDock({ busRef, protocolRef, connected, pinSlot = n
   const pinned = mobileMode === "pin";
 
   const chrome = (draggable: boolean) => (
-    <div className="flex items-center gap-0.5 px-1.5 py-1 border-b border-border bg-surface flex-shrink-0">
+    <div className="flex items-center gap-0.5 px-1.5 py-1 bg-surface flex-shrink-0">
       <div
         className={`flex items-center gap-1 flex-1 min-w-0 ${draggable ? "cursor-grab active:cursor-grabbing" : ""}`}
         onPointerDown={draggable ? floating.onDragHandlePointerDown : undefined}
