@@ -293,7 +293,7 @@ function TerminalRightPanel({
           up (not gated on treeActions) so the header height doesn't jump when the tree
           registers. */}
       {activeTab === "files" && workspacePath && (
-        <div className={`${search.show ? "py-1" : `h-11 ${PANEL_HEADER_H_CLASS}`} px-2 flex items-center gap-1.5 border-b border-border-subtle flex-shrink-0`}>
+        <div className={`${search.show ? "py-1" : `h-11 ${PANEL_HEADER_H_CLASS}`} px-2 flex items-center gap-1.5 flex-shrink-0`}>
           {search.show ? (
             <div className="flex-1 flex flex-col min-w-0 gap-1 py-1">
               <div className="flex items-center gap-1.5 min-w-0">
@@ -366,7 +366,7 @@ function TerminalRightPanel({
 
       {/* Scope banner when searching a specific folder */}
       {activeTab === "files" && workspacePath && search.show && search.searchDir && (
-        <div className="px-3 py-1 bg-surface-3/40 border-b border-border-subtle flex items-center justify-between text-[11px] text-text-muted flex-shrink-0">
+        <div className="px-3 py-1 bg-surface-3/40 flex items-center justify-between text-[11px] text-text-muted flex-shrink-0">
           <div className="flex items-center gap-1.5 min-w-0">
             <Folder size={12} className="text-yellow-500/80 shrink-0" />
             <span className="text-text-subtle shrink-0">Folder:</span>
@@ -525,7 +525,7 @@ function SearchResults({
   const totalMatches = results.reduce((n: number, f: any) => n + f.matches.length, 0);
   return (
     <div className="flex-1 min-h-0 overflow-y-auto modal-scrollable">
-      <p className="px-2 py-1 text-[10px] text-text-muted border-b border-border-subtle sticky top-0 bg-surface/80 backdrop-blur-md z-[1]">
+      <p className="px-2 py-1 text-[10px] text-text-muted sticky top-0 bg-surface/80 backdrop-blur-md z-[1]">
         {totalMatches} results in {results.length} files
       </p>
       {results.map((file) => {
@@ -593,7 +593,7 @@ function RootSection({
   if (!multiple) return <div className="flex-1 min-h-0 flex flex-col">{children}</div>;
   return (
     <div className={`flex flex-col min-h-0 ${isOpen ? "flex-1" : "flex-shrink-0"}`}>
-      <div className="group px-2 py-1 flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-text-muted bg-surface-2/40 hover:bg-surface-2 border-b border-border-subtle transition-colors">
+      <div className="group px-2 py-1 flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-text-muted bg-surface-2/40 hover:bg-surface-2 transition-colors">
         <button
           onClick={() => { vibrate(); onToggle(); }}
           className="flex-1 min-w-0 flex items-center gap-1.5 hover:text-text transition-colors"
