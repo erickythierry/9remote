@@ -26,6 +26,8 @@ import {
   GIT_AUTO_REFRESH_EVENTS,
   GIT_POLL_MS,
   GIT_STATUS_DEBOUNCE_MS,
+  SCM_RENDER_CHUNK,
+  SCM_RENDER_STEP,
   makeDiffPath,
   makeRepoDiffPath
 } from "../constants/fileExplorer";
@@ -78,7 +80,13 @@ interface ScmFileRowProps {
 
 // One changed-file row. Memoized so typing a commit message (panel-level state) does not
 // re-render the whole file list per keystroke — handlers take the row's `file`, so every
-// row shares one stable identity.
+// row shares one stable identity. Custom comparator: a status reload rebuilds every file
+// object, so identity would defeat memo — compare the data a row actually renders.
+const scmRowPropsEqual = (a: ScmFileRowProps, b: ScmFileRowProps) =>
+  a.file.path === b.file.path && a.file.status === b.file.status
+  && a.workspace === b.workspace && a.isUntracked === b.isUntracked
+  && a.isTouch === b.isTouch && a.t === b.t;
+
 const ScmFileRow = memo(function ScmFileRow({
   file,
   isUntracked,
@@ -150,7 +158,7 @@ const ScmFileRow = memo(function ScmFileRow({
       </span>
     </div>
   );
-});
+}, scmRowPropsEqual);
 
 export interface ScmPanelProps {
   workspace: string;
@@ -179,6 +187,8 @@ export default function ScmPanel({
   const [expandedSections, setExpandedSections] = useState<Set<string>>(
     new Set([SECTION_CHANGES, SECTION_UNTRACKED])
   );
+  // Per-section row budget — huge lists (unignored build dirs) mount one chunk, not 3k rows.
+  const [visibleCounts, setVisibleCounts] = useState<Record<string, number>>({});
   const [confirmAutoStageOpen, setConfirmAutoStageOpen] = useState(false);
   const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
   const [discardTarget, setDiscardTarget] = useState<ScmFileItem | null>(null);
@@ -503,8 +513,14 @@ export default function ScmPanel({
     />
   );
 
+  const showMore = useCallback((id: string) => {
+    setVisibleCounts((prev) => ({ ...prev, [id]: (prev[id] ?? SCM_RENDER_CHUNK) + SCM_RENDER_STEP }));
+  }, []);
+
   const renderSection = (id: string, label: string, list: ScmFileItem[], isUntracked: boolean) => {
     const expanded = expandedSections.has(id);
+    const visible = list.slice(0, visibleCounts[id] ?? SCM_RENDER_CHUNK);
+    const remaining = list.length - visible.length;
     return (
       <div className="border-t border-border">
         <button
@@ -525,7 +541,20 @@ export default function ScmPanel({
             {list.length}
           </span>
         </button>
-        {expanded && list.map((f) => renderFileRow(f, isUntracked))}
+        {expanded && (
+          <>
+            {visible.map((f) => renderFileRow(f, isUntracked))}
+            {remaining > 0 && (
+              <button
+                type="button"
+                onClick={() => { vibrate(); showMore(id); }}
+                className="w-full px-2 py-1 text-[11px] text-brand-500 hover:bg-surface-2 text-left"
+              >
+                {t("git.showMore", { count: remaining })}
+              </button>
+            )}
+          </>
+        )}
       </div>
     );
   };

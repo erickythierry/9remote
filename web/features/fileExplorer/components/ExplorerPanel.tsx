@@ -81,7 +81,6 @@ export default function ExplorerPanel({
   const [newItemModal, setNewItemModal] = useState<{ type: string; dir: string } | null>(null);
   const [newItemValue, setNewItemValue] = useState("");
   const [confirmDelete, setConfirmDelete] = useState<{ files: any[] } | null>(null);
-  const [selectedFolder, setSelectedFolder] = useState<string | null>(null);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(() => new Set());
   const selectionRef = useRef(selectedPaths);
   useEffect(() => {
@@ -129,6 +128,13 @@ export default function ExplorerPanel({
     collapseAll,
     refreshAll
   } = useFileTreeState({ workspace, fileBus });
+
+  // Single selected folder is the create target; tree keys are loaded folders only.
+  const selectedFolder = useMemo(() => {
+    if (selectedPaths.size !== 1) return null;
+    const [path] = selectedPaths;
+    return tree.has(path) ? path : null;
+  }, [selectedPaths, tree]);
 
   const { createItem, renameItem, deleteItem, deleteMany, duplicateItem, moveTo, pasteInto } = useFileOperations({
     fileBus,
@@ -304,7 +310,6 @@ export default function ExplorerPanel({
       setCursorPath(file.path);
       anchorRef.current = file.path;
       if (file.type === "folder") {
-        setSelectedFolder(file.path);
         toggleFolder(file);
       } else {
         onOpenFile?.(file.path);
@@ -823,10 +828,7 @@ export default function ExplorerPanel({
           if (!e.currentTarget.contains(e.relatedTarget as Node)) setRootDragOver(false);
         }}
         onClick={(e) => {
-          if (e.target === e.currentTarget) {
-            setSelectedPaths(new Set());
-            setSelectedFolder(null);
-          }
+          if (e.target === e.currentTarget) setSelectedPaths(new Set());
         }}
         onDrop={(e) => {
           e.preventDefault();
