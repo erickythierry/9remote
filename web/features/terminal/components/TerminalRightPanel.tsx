@@ -525,7 +525,7 @@ function SearchResults({
   const totalMatches = results.reduce((n: number, f: any) => n + f.matches.length, 0);
   return (
     <div className="flex-1 min-h-0 overflow-y-auto modal-scrollable">
-      <p className="px-2 py-1 text-[10px] text-text-muted border-b border-border-subtle sticky top-0 bg-surface z-[1]">
+      <p className="px-2 py-1 text-[10px] text-text-muted border-b border-border-subtle sticky top-0 bg-surface/80 backdrop-blur-md z-[1]">
         {totalMatches} results in {results.length} files
       </p>
       {results.map((file) => {

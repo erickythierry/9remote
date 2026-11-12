@@ -19,6 +19,7 @@ import { PANEL_HEADER_HEIGHT } from "@/shared/constants/layout";
 import { GIT_REFRESH_EVENT } from "../constants/fileExplorer";
 import { useWorkspaceRepos } from "@/features/terminal/hooks/useWorkspaceRepos";
 import { useWorkspaceChangedCount } from "@/features/terminal/hooks/useWorkspaceChangedCount";
+import { DEFAULT_REPO_BRANCHES } from "@/features/terminal/constants/terminalConfig";
 import ScmPanel from "./ScmPanel";
 
 export interface WorkspaceRepoItem {
@@ -181,8 +182,10 @@ export default function SourceControlPanel({
       return selectedRepoPath;
     }
     if (repos.length > 0) {
+      // A repo on a mainline branch first, then the workspace root, then whatever came first.
+      const byBranch = DEFAULT_REPO_BRANCHES.map((b) => repos.find((r) => r.branch === b)).find(Boolean);
       const mainRepo = repos.find((r) => r.path === workspace || !r.relPath);
-      return mainRepo?.path || repos[0].path;
+      return (byBranch || mainRepo || repos[0]).path;
     }
     return workspace;
   }, [selectedRepoPath, repos, workspace]);
