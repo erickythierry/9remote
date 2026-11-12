@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { requestWithBusRetry } from "../lib/busRetry";
 import { useFileBusStore } from "@/shared/stores/fileBusStore";
 
 export interface WorkspaceRootItem {
@@ -23,12 +24,20 @@ export function useWorkspaceRoots(workspacePath?: string | null, propFileBus?: a
   const [roots, setRoots] = useState<WorkspaceRootItem[]>([]);
   const fileBus = propFileBus || useFileBusStore.getState();
 
+  // Sequence-stamped so a slow retry from a previous workspace cannot overwrite the current roots.
+  const seqRef = useRef(0);
+
   const load = useCallback(async () => {
     if (!workspacePath || !fileBus?.gitWorktreeList) {
       setRoots([]);
       return;
     }
-    const res = await fileBus.gitWorktreeList(workspacePath);
+    const seq = ++seqRef.current;
+    const res = await requestWithBusRetry(
+      () => fileBus.gitWorktreeList(workspacePath),
+      () => seqRef.current === seq
+    );
+    if (seqRef.current !== seq) return;
     if (!res?.success || !res.worktrees?.length) {
       // Not a repo, or git unavailable — the workspace folder is still a valid root.
       setRoots([{ path: workspacePath, branch: null, name: basename(workspacePath) }]);
@@ -44,7 +53,9 @@ export function useWorkspaceRoots(workspacePath?: string | null, propFileBus?: a
 
   useEffect(() => {
     const id = setTimeout(() => void load(), 0);
-    return () => clearTimeout(id);
+    // Abandons an in-flight retry loop so it cannot land on a later mount or workspace.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the live value is the point
+    return () => { clearTimeout(id); seqRef.current++; };
   }, [load]);
 
   return { roots, refresh: load };

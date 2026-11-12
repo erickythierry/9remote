@@ -1,7 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { REPO_SCAN } from "../constants/terminalConfig";
+import { requestWithBusRetry } from "../lib/busRetry";
 import { useFileBusStore } from "@/shared/stores/fileBusStore";
 import { GIT_REFRESH_EVENT } from "@/features/fileExplorer/constants/fileExplorer.js";
 
@@ -28,12 +29,20 @@ export function useWorkspaceRepos(rootPath?: string | null, propFileBus?: any): 
   // Deep by default: monorepos whose real repos live at packages/*/ are found immediately.
   const [deep, setDeep] = useState(true);
 
+  // Sequence-stamped so a slow retry from a previous root cannot overwrite the current scan.
+  const seqRef = useRef(0);
+
   const scan = useCallback(async (force?: boolean, deepScan?: boolean): Promise<boolean> => {
     if (!rootPath || !fileBus?.gitScanRepos) return true;
+    const seq = ++seqRef.current;
     setScanning(true);
     if (force) await fileBus.gitRefreshRepos?.(rootPath);
     const depth = deepScan ? REPO_SCAN.deepMaxDepth : REPO_SCAN.maxDepth;
-    const res = await fileBus.gitScanRepos(rootPath, depth, force);
+    const res = await requestWithBusRetry(
+      () => fileBus.gitScanRepos(rootPath, depth, force),
+      () => seqRef.current === seq
+    );
+    if (seqRef.current !== seq) return true;
     setScanning(false);
     setRepos(res?.success ? res.repos || [] : []);
     return !!res?.success;
@@ -51,7 +60,9 @@ export function useWorkspaceRepos(rootPath?: string | null, propFileBus?: any): 
       timer = setTimeout(() => void attempt(left - 1), REPO_SCAN.retryMs);
     };
     timer = setTimeout(() => void attempt(REPO_SCAN.retries), 0);
-    return () => { dead = true; clearTimeout(timer); };
+    // Abandons an in-flight retry loop so it cannot land on a later mount or root.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the live value is the point
+    return () => { dead = true; clearTimeout(timer); seqRef.current++; };
   }, [scan, deep]);
 
   // Rescan on external git refresh events (e.g. branch checkout, commits)

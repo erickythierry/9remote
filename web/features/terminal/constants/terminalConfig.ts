@@ -74,7 +74,9 @@ export const ARTIFACT_STACK_MAX = 20;
 export const WORKSPACE_GIT_POLL_MS = 10000;
 export const WORKSPACE_GIT_FETCH_MS = 120000;
 // Nested-repo scan depth; scans 4 levels by default for submodules and monorepo packages.
-export const REPO_SCAN = { maxDepth: 4, deepMaxDepth: 6, cacheTtlMs: 30000, retries: 4, retryMs: 1500 };
+export const REPO_SCAN = { maxDepth: 4, deepMaxDepth: 6, cacheTtlMs: 30000, retries: 4, retryMs: 1500, retryBaseMs: 1000, retryMaxMs: 16000 };
+// Which repo the Git tab opens by default, in order of preference.
+export const DEFAULT_REPO_BRANCHES = ["main", "master"];
 
 export const HISTORY_FETCH = {
   topThresholdLines: 5,
