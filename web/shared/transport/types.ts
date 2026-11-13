@@ -155,7 +155,7 @@ export type ProtocolManagerContext = {
   _intakeSeq: ReturnType<typeof createIntake> | null;
   _seqLosses?: number;
   _seqDupes?: number;
-  _ackReqs: Map<string, { event: string; args: unknown[]; tries: number }>;
+  _ackReqs: Map<string, { event: string; args: unknown[]; tries: number; sq?: number }>;
   _admitQueue: string[];
   _admitKickAt: number;
   _anyAdapterReady(): boolean;

@@ -21,6 +21,11 @@ export function sendControl(pm: ProtocolManagerContext, event: string, args: unk
   const cb: AckCallback | null = typeof last === "function" ? args.pop() as AckCallback : null;
   const ackId = cb ? registerAck(pm, event, args, cb) : null;
   const env = pm._outLog.append({ event, args, ackId });
+  // Remember the ring slot so its ack can retire it from the replay window.
+  if (ackId) {
+    const req = pm._ackReqs?.get(ackId);
+    if (req) req.sq = env.sq;
+  }
   debugLog("transport", `[pm] send control event=${event} sq=${env.sq}`);
   ship(pm);
 }
@@ -85,6 +90,8 @@ function resolveAck(pm: ProtocolManagerContext, ackId: string | null | undefined
     recoverAdmission(pm, "ack");
     return;
   }
+  // The peer ran it: a later carrier event must not replay it as new work.
+  if (Number.isInteger(req?.sq)) pm._outLog.markAcked(req?.sq);
   pm._ackReqs?.delete(ackId);
   pm._pendingAcks.delete(ackId);
   const t = pm._ackTimers.get(ackId);
@@ -103,7 +110,8 @@ export function flushBuffer(pm: ProtocolManagerContext) {
   const adapter = pm._pickAdapter(controlChannel);
   if (!adapter) return;
   pm._intakeSeq?.setPaused(false);
-  for (const queued of pm._outLog.replayList()) {
+  const replay = pm._outLog.replayList();
+  for (const queued of replay) {
     if (!sendOn(pm, adapter, queued)) return;
     pm._outLog.markSent(queued.sq);
   }
@@ -178,7 +186,9 @@ function resendAdmitQueue(pm: ProtocolManagerContext) {
   for (const ackId of queue) {
     const req = pm._ackReqs.get(ackId);
     if (!req || !pm._pendingAcks.has(ackId)) continue;
-    pm._outLog.append({ event: req.event, args: req.args, ackId });
+    const env = pm._outLog.append({ event: req.event, args: req.args, ackId });
+    // The re-append is a new ring slot; its ack retires this one, not the old.
+    req.sq = env.sq;
   }
   ship(pm);
 }
