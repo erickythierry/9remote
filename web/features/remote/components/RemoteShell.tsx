@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import RemoteCanvas from "@/features/remote/components/RemoteCanvas";
 import RemoteControls from "@/features/remote/components/RemoteControls";
 import RemoteSidebar from "@/features/remote/components/RemoteSidebar";
@@ -20,6 +20,7 @@ export interface RemoteShellProps {
   controlsProps?: Partial<RemoteControlsProps> & Record<string, unknown>;
   Controls?: ComponentType<any>;
   bottomLayout?: boolean;
+  canvasStyle?: CSSProperties | null;
   onBack?: () => void;
   onRefresh?: () => void;
   onClose?: () => void;
@@ -37,7 +38,7 @@ export interface RemoteShellProps {
 // state (lock screen, monitors, cursor shape...); `children` render over the canvas.
 export default function RemoteShell({
   surface: s, connected = true, clipboard, hasFrame = true, canvasProps, controlsProps,
-  Controls = RemoteControls, bottomLayout = false,
+  Controls = RemoteControls, bottomLayout = false, canvasStyle = null,
   onBack, onRefresh, onClose, onDesktopSwitch, onToggleDebug, debugOn, placeholder, children
 }: RemoteShellProps) {
   const [showHelp, setShowHelp] = useState(false);
@@ -48,6 +49,7 @@ export default function RemoteShell({
     <div
       className={`bg-bg text-text flex flex-col h-full w-full ${!bottomLayout && !s.tallLandscape ? "landscape:flex-row" : ""}`}
       style={{
+        ...canvasStyle,
         userSelect: "none",
         WebkitUserSelect: "none",
         WebkitTouchCallout: "none",

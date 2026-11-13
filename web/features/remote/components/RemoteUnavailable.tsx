@@ -1,5 +1,6 @@
 "use client";
 
+import type { CSSProperties } from "react";
 import { AlertCircle, ChevronLeft, ChevronRight, Monitor } from "@/shared/components/ui/Icon";
 import { vibrate } from "@/shared/utils/vibration";
 import { useI18n } from "@/shared/i18n";
@@ -14,12 +15,13 @@ interface RemoteUnavailableProps {
   hosts?: ReadyHost[];
   onOpenHost?: (key: string) => void;
   onBack?: () => void;
+  canvasStyle?: CSSProperties | null;
 }
 
 // Why remote cannot open on this host, and the one-tap way out: switch to a host
 // that is ready, or follow the steps to fix this one. `status` is the host's own
 // breakdown (null = an older host that only reports a boolean).
-export default function RemoteUnavailable({ hostLabel, status = null, platform = null, hosts = [], onOpenHost, onBack }: RemoteUnavailableProps) {
+export default function RemoteUnavailable({ hostLabel, status = null, platform = null, hosts = [], onOpenHost, onBack, canvasStyle = null }: RemoteUnavailableProps) {
   const { t } = useI18n();
   const host = hostLabel || t("agentSwitcher.unnamed");
   const isMac = platform === "darwin";
@@ -41,7 +43,7 @@ export default function RemoteUnavailable({ hostLabel, status = null, platform =
   }
 
   return (
-    <div className="flex h-full w-full flex-col bg-bg text-text">
+    <div className="flex h-full w-full flex-col bg-bg text-text" style={canvasStyle ?? undefined}>
       <header
         className="flex items-center gap-2 px-3 py-3 flex-shrink-0"
         style={{ paddingTop: "calc(0.75rem + env(safe-area-inset-top, 0px))" }}

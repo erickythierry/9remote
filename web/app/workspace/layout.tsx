@@ -1188,6 +1188,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
                 hosts={otherReadyRemoteHosts}
                 onOpenHost={(key) => setRemoteHead(key)}
                 onBack={closeRemote}
+                canvasStyle={chatCanvasStyle(theme)}
               />
             ) : (
               <RemoteDesktop
@@ -1202,6 +1203,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
                 remoteStatus={remoteTargetRow?.remoteStatus || null}
                 otherReadyHosts={otherReadyRemoteHosts}
                 onOpenHost={(key) => setRemoteHead(key)}
+                canvasStyle={chatCanvasStyle(theme)}
               />
             ))}
           </TabPanel>

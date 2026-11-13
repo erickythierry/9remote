@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useCallback, useState, useRef, RefObject } from "react";
+import { useEffect, useCallback, useState, useRef, RefObject, type CSSProperties } from "react";
 import { useRemoteBus } from "@/features/remote/hooks/useRemoteBus";
 import { useRemoteSurface } from "@/features/remote/hooks/useRemoteSurface";
 import { useTiles } from "@/features/remote/hooks/useTiles";
@@ -28,11 +28,12 @@ export interface RemoteDesktopProps {
   remoteStatus?: RemoteStatus | null;
   otherReadyHosts?: ReadyHost[];
   onOpenHost?: (key: string) => void;
+  canvasStyle?: CSSProperties | null;
 }
 
 export default function RemoteDesktop({
   onClose, busRef, protocolRef, connected, carrier, hostPlatform,
-  hostLabel, remoteStatus = null, otherReadyHosts = [], onOpenHost
+  hostLabel, remoteStatus = null, otherReadyHosts = [], onOpenHost, canvasStyle = null
 }: RemoteDesktopProps) {
   const { t } = useI18n();
   const [showConfirmExit, setShowConfirmExit] = useState(false);
@@ -99,6 +100,7 @@ export default function RemoteDesktop({
         hosts={otherReadyHosts}
         onOpenHost={onOpenHost}
         onBack={onClose}
+        canvasStyle={canvasStyle}
       />
     );
   }
@@ -107,6 +109,7 @@ export default function RemoteDesktop({
     <>
       <RemoteShell
         surface={surface}
+        canvasStyle={canvasStyle}
         connected={connected}
         clipboard={clipboard}
         hasFrame={tiles.hasFrame}
