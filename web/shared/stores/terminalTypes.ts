@@ -46,6 +46,7 @@ export interface MobileFloatRect {
 
 export interface TerminalStoreState {
   viewStack: WorkspaceView[];
+  navDir: "forward" | "back";
   openedSessions: string[];
   activeWorkspaceId: string | null;
   fullMode: boolean;
@@ -69,6 +70,7 @@ export interface TerminalStoreState {
   setDraft(sessionId: string, text: string): void;
   toggleWorkspace(key: string): void;
   setCwd(sessionId: string, cwd: string): void;
+  selectTab(view: WorkspaceView): void;
   pushView(view: WorkspaceView): void;
   popView(): void;
   setViewStack(viewStack: WorkspaceView[]): void;
@@ -175,10 +177,10 @@ export interface TerminalStoreState {
 }
 
 export type NavigationSlice = Pick<TerminalStoreState,
-  | "viewStack" | "openedSessions" | "activeWorkspaceId" | "livePanes" | "mountedWorkspaces" | "drafts"
+  | "viewStack" | "navDir" | "openedSessions" | "activeWorkspaceId" | "livePanes" | "mountedWorkspaces" | "drafts"
   | "collapsedWorkspaces" | "cwdBySession"
   | "setActiveWorkspaceId" | "touchLivePane" | "markWorkspaceMounted" | "isWorkspaceMounted" | "setDraft" | "toggleWorkspace" | "setCwd"
-  | "pushView" | "popView" | "setViewStack" | "addOpenedSession" | "removeOpenedSession" | "replaceOpenedSession" | "clearOpenedSessions"
+  | "selectTab" | "pushView" | "popView" | "setViewStack" | "addOpenedSession" | "removeOpenedSession" | "replaceOpenedSession" | "clearOpenedSessions"
   | "reorderOpenedSessions" | "closeSession" | "getCurrentView" | "getSelectedSession" | "reset"
 >;
 

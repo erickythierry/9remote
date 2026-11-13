@@ -1,7 +1,7 @@
 import { MAX_LIVE_PANES } from "@/features/terminal/constants/terminalConfig";
 import { toPosixPath } from "@/features/fileExplorer/constants/fileExplorer.js";
 import { UNGROUPED_KEY } from "@/features/terminal/lib/paneLayout";
-import { OVERLAY_VIEWS, type WorkspaceView } from "@/features/terminal/constants/routeConfig";
+import { OVERLAY_VIEWS, TAB_VIEWS, TAB_ORDER, type WorkspaceView } from "@/features/terminal/constants/routeConfig";
 import type { AgentHistoryRow, NavigationSlice, TerminalStoreState } from "../terminalTypes";
 
 type SliceSet = (partial: Partial<TerminalStoreState> | ((state: TerminalStoreState) => Partial<TerminalStoreState>)) => void;
@@ -23,6 +23,9 @@ const isOverlay = (view: WorkspaceView | undefined): boolean => !!view && OVERLA
 export const createNavigationSlice = (set: SliceSet, get: SliceGet): NavigationSlice => ({
   // Navigation stack
   viewStack: [{ type: "list" }],
+  // Direction of the last tab switch, for the slide-in. A tab bar slides the
+  // incoming screen from the side its tab sits on, so the motion explains itself.
+  navDir: "forward",
   openedSessions: [],
 
   // Active workspace
@@ -71,6 +74,18 @@ export const createNavigationSlice = (set: SliceSet, get: SliceGet): NavigationS
     const norm = toPosixPath(cwd) as string;
     set((state) => state.cwdBySession[sessionId] === norm ? state : ({ cwdBySession: { ...state.cwdBySession, [sessionId]: norm } }));
   },
+
+  // Tab switch (the phone's dock). Tabs are siblings: the stack is REPLACED by the
+  // chosen tab, so no tab ever sits on another and Back leaves the section instead
+  // of walking through visited tabs. Screens pushed FROM a tab still stack on it —
+  // that is a push, not a tab.
+  selectTab: (view) => set((state) => {
+    const root: WorkspaceView = TAB_VIEWS.includes(view?.type) ? view : state.viewStack[0] || { type: "list" };
+    const from = TAB_ORDER.indexOf(state.viewStack[state.viewStack.length - 1]?.type as string);
+    const to = TAB_ORDER.indexOf(root.type);
+    const navDir: "forward" | "back" = from !== -1 && to !== -1 && to < from ? "back" : "forward";
+    return { viewStack: [root], navDir };
+  }),
 
   // View stack actions
   pushView: (view) => set((state) => {
