@@ -374,7 +374,7 @@ export function useAgentBus() {
 
   const busResult = useBus({
     namespace: "",
-    redirectOnNoAuth: "/",
+    redirectOnNoAuth: "/login",
     onConnect: handleBusReady,
     // Wire dropped: the row follows the wire — "connecting" while the transport
     // retries (handleBusReady lands it back on "full"). Only from "full": a
