@@ -38,12 +38,12 @@ test("the full host event set is still handled", () => {
   // monitor switch, cursor) with no error surfaced.
   for (const ev of [
     "screen-dimensions", "full-screen-data", "tiles-data", "tiles-data-binary",
-    "tiles-bin-v2", "tiles-meta", "screen-error", "screen-locked", "unlock-result",
+    "tiles-bin-v2", "tiles-meta", "screen-error", "remote:unavailable", "screen-locked", "unlock-result",
     "remote:ready", "clipboard-update", "monitors", "frame_meta", "cursor-shape"
   ]) {
     assert.ok(on.includes(ev), `missing listener: ${ev}`);
   }
-  assert.equal(on.length, 14);
+  assert.equal(on.length, 15);
 });
 
 test("restream handshake keeps its exact order and stays hash-free", () => {

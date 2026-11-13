@@ -17,6 +17,9 @@ type StatusEntry = { state?: unknown; tool?: unknown; since?: unknown; conversat
 export type StatusMap = Record<string, StatusEntry>;
 export type TaskMap = Record<string, unknown[]>;
 
+// Breakdown behind remoteAvailable, sent by the host in serverInfo.
+export type RemoteStatus = { capable: boolean; enabled: boolean; screenRecording: boolean; accessibility: boolean };
+
 export type FleetHost = {
   key: string;
   full: string | null;
@@ -35,6 +38,7 @@ export type FleetHost = {
   updating: boolean;
   approval: Approval;
   remoteAvailable: boolean;
+  remoteStatus: RemoteStatus | null;
   mobileAvailable: boolean;
   isCodespaces: boolean;
   mobileDeviceCount: number;
@@ -107,7 +111,7 @@ const emptyHost = (key: string): FleetHost => ({
   platform: null, version: null, lastSeenAt: null,
   updateAvailable: null, canSelfUpdate: false, updating: false,
   approval: null,
-  remoteAvailable: false, mobileAvailable: false,
+  remoteAvailable: false, remoteStatus: null, mobileAvailable: false,
   isCodespaces: false, mobileDeviceCount: 0
 });
 
@@ -135,6 +139,7 @@ interface ServerInfo {
   updateAvailable?: { version?: string };
   canSelfUpdate?: boolean;
   remoteAvailable?: boolean;
+  remoteStatus?: RemoteStatus | null;
   mobileAvailable?: boolean;
 }
 
@@ -158,6 +163,7 @@ const bindBus = (bus: ClientBus, head: string) => {
     updateAvailable: !acted && isNewer(info?.updateAvailable?.version, info?.version) ? info?.updateAvailable ?? null : null,
     canSelfUpdate: !!info?.canSelfUpdate,
     remoteAvailable: !!info?.remoteAvailable,
+    remoteStatus: info?.remoteStatus || null,
     mobileAvailable: !!info?.mobileAvailable
     });
   });

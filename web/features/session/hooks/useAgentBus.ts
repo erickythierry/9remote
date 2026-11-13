@@ -6,6 +6,7 @@ import { useTerminalStore } from "@/shared/stores/terminalStore";
 import { useConnectionStore } from "@/shared/stores/connectionStore";
 import { useVoiceStore } from "@/shared/stores/voiceStore";
 import { useFleetStore } from "@/shared/stores/fleetStore";
+import type { RemoteStatus } from "@/shared/stores/fleetStore";
 import { WORKER_API } from "@/shared/constants/API";
 import { TAIL_REJECT_REASON, LOGIN_ERROR_KEY, APPROVAL_STATUS } from "@/shared/constants/transport";
 import { sameList } from "@/shared/utils/shallowEqual";
@@ -88,6 +89,7 @@ interface ServerInfo {
   updateAvailable?: { version?: string } | null;
   canSelfUpdate?: boolean;
   remoteAvailable: boolean;
+  remoteStatus?: RemoteStatus | null;
   mobileAvailable?: boolean;
   caps?: unknown;
   artifactEnabled?: boolean;
@@ -310,6 +312,7 @@ export function useAgentBus() {
         updateAvailable: !acted && isNewer(info.updateAvailable?.version, info.version) ? info.updateAvailable : null,
         canSelfUpdate: !!info.canSelfUpdate,
         remoteAvailable: !!info.remoteAvailable,
+        remoteStatus: info.remoteStatus || null,
         mobileAvailable: !!info.mobileAvailable
       });
       setRemoteAvailable(!!info.remoteAvailable);

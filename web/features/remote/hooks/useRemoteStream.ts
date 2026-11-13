@@ -30,6 +30,7 @@ export interface UseRemoteStreamParams {
   resetPan: () => void;
   zoomGestureTimeoutRef: MutableRefObject<any>;
   trackTilesReceived: (data: any, via: string) => void;
+  onUnavailable?: () => void;
   tiles: {
     renderedTilesRef: MutableRefObject<Set<string> | any>;
     handleFullScreenData: (data: any) => void;
@@ -49,7 +50,7 @@ export interface UseRemoteStreamParams {
 export function useRemoteStream({
   busRef, connected, streaming,
   canvasRef, serverDimensionsRef, handleCanvasDimensions, resetPan,
-  zoomGestureTimeoutRef, trackTilesReceived, tiles
+  zoomGestureTimeoutRef, trackTilesReceived, tiles, onUnavailable
 }: UseRemoteStreamParams) {
   const [screenLocked, setScreenLocked] = useState<boolean>(false);
   const [unlockReady, setUnlockReady] = useState<boolean>(false);
@@ -88,6 +89,8 @@ export function useRemoteStream({
       handleTilesData(data);
     };
     const onScreenError = (err: any) => console.error("Screen error:", err);
+    // Host refused to attach remote handlers (feature off, permissions missing, headless).
+    const onRemoteUnavailable = () => onUnavailable?.();
 
     const onScreenLocked = ({ locked, ready }: { locked?: boolean; ready?: boolean } = {}) => {
       setScreenLocked(!!locked);
@@ -147,6 +150,7 @@ export function useRemoteStream({
     bus.on("tiles-bin-v2", onTilesBinV2);
     bus.on("tiles-meta", onTilesMeta);
     bus.on("screen-error", onScreenError);
+    bus.on("remote:unavailable", onRemoteUnavailable);
     bus.on("screen-locked", onScreenLocked);
     bus.on("unlock-result", onUnlockResult);
     bus.on("remote:ready", onRemoteReady);
@@ -167,6 +171,7 @@ export function useRemoteStream({
       bus.off("tiles-bin-v2", onTilesBinV2);
       bus.off("tiles-meta", onTilesMeta);
       bus.off("screen-error", onScreenError);
+      bus.off("remote:unavailable", onRemoteUnavailable);
       bus.off("screen-locked", onScreenLocked);
       bus.off("unlock-result", onUnlockResult);
       bus.off("remote:ready", onRemoteReady);
