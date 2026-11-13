@@ -378,7 +378,9 @@ export function claudeRecordParser(push: (ev: ClaudeEvent) => void) {
           push({ event: "delta", data: { text: item.text } });
         }
       }
-      if (turnEnds && !parent) push({ event: "turn_complete", data: { stats: {} } });
+      const isTurnEnd = turnEnds && !parent && d.message.stop_reason !== "tool_use" &&
+        !(d.message.content || []).some((item: any) => item.type === "tool_use");
+      if (isTurnEnd) push({ event: "turn_complete", data: { stats: {} } });
     }
   };
 }
