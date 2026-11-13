@@ -1,6 +1,6 @@
 // Maintains scroll position via anchor node when older messages are prepended.
 // Threshold in pixels to treat viewport as pinned to bottom.
-const AT_BOTTOM_PX = 8;
+export const AT_BOTTOM_PX = 8;
 
 interface ScrollMeasurements {
   scrollTop?: number;
