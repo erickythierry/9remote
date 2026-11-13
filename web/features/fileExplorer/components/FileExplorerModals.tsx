@@ -140,8 +140,8 @@ export function NewItemModal({
 
   return createPortal(
     <div className={MODAL_WRAP}>
-      <div className="absolute inset-0 scrim" onClick={onClose} />
-      <div className="relative card-elev w-full max-w-sm my-auto overflow-y-auto">
+      <div className="absolute inset-0 scrim fade-in" onClick={onClose} />
+      <div className="relative card-elev w-full max-w-sm my-auto overflow-y-auto pop-in">
         <div className="px-4 py-3">
           <h3 className="text-text font-semibold">{t("files.createNew")}</h3>
         </div>
@@ -286,8 +286,8 @@ export function RenameModal({ value, onChange, onSubmit, onClose }: RenameModalP
 
   return createPortal(
     <div className={MODAL_WRAP}>
-      <div className="absolute inset-0 scrim" onClick={onClose} />
-      <div className="relative card-elev w-full max-w-sm my-auto max-h-[min(85%,calc(var(--app-height,85vh)-2rem))] overflow-y-auto">
+      <div className="absolute inset-0 scrim fade-in" onClick={onClose} />
+      <div className="relative card-elev w-full max-w-sm my-auto max-h-[min(85%,calc(var(--app-height,85vh)-2rem))] overflow-y-auto pop-in">
         <div className="px-4 py-3">
           <h3 className="text-text font-semibold">{t("files.rename")}</h3>
         </div>
@@ -373,8 +373,8 @@ export function ConflictModal({ name, onResolve }: ConflictModalProps) {
   );
   return createPortal(
     <div className={MODAL_WRAP}>
-      <div className="absolute inset-0 scrim" onClick={() => onResolve?.("skip")} />
-      <div className="relative card-elev w-full max-w-sm">
+      <div className="absolute inset-0 scrim fade-in" onClick={() => onResolve?.("skip")} />
+      <div className="relative card-elev w-full max-w-sm pop-in">
         <div className="px-4 py-3">
           <h3 className="text-text font-semibold">{t("menu.conflictTitle")}</h3>
         </div>
