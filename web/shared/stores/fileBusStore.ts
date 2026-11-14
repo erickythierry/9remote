@@ -64,10 +64,10 @@ export function makeFileBus(getBus: GetBus, getProtocol: GetProtocol = () => nul
     bus.emit("readImage", { filePath }, resolve);
   }),
 
-  readMedia: (filePath: string) => new Promise<Reply>((resolve) => {
+  readMedia: (filePath: string, opts: { maxDim?: number } = {}) => new Promise<Reply>((resolve) => {
     const bus = getBus();
     if (!bus) return resolve({ success: false, error: "Not connected" });
-    bus.emit("readMedia", { filePath }, resolve);
+    bus.emit("readMedia", { filePath, maxDim: opts.maxDim }, resolve);
   }),
 
   writeFile: (filePath: string, content: string) => new Promise<Reply>((resolve) => {
