@@ -611,6 +611,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
     toggleRightPanel,
     palette: () => { if (paletteWorkspace) setQuickOpen(true); },
     attentionNext: jumpToNextWaiting,
+    reloadApp: () => window.location.reload(),
     help: openShortcutsModal
   }, isDesktop && isTerminalView);
 
