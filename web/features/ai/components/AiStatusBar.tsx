@@ -9,6 +9,7 @@ import { contextLabel, usageItems } from "../lib/liveStatus";
 import TerminalBeam from "@/shared/components/ui/TerminalBeam";
 import BranchBadge from "@/features/terminal/components/BranchBadge";
 import { useWorkspaceGit } from "@/features/terminal/hooks/useWorkspaceGit";
+import { useWorkspaceChangedCount } from "@/features/terminal/hooks/useWorkspaceChangedCount";
 import { isDefaultBranch } from "@/features/terminal/constants/terminalConfig";
 
 // Colour by the shared mode icon, so a mode reads the same on every engine.
@@ -60,7 +61,8 @@ export const AiStatusBar = memo(function AiStatusBar({
 
   const isTurnRunning = storeTurnRunning !== undefined ? storeTurnRunning : propTurnRunning;
   // Non-default branch only — "main" is the norm, not information (same rule as the sidebar).
-  const { branch, dirty } = useWorkspaceGit(workspacePath, fileBus, { enabled: !!fileBus && !!workspacePath });
+  const { branch } = useWorkspaceGit(workspacePath, fileBus, { enabled: !!fileBus && !!workspacePath });
+  const dirty = useWorkspaceChangedCount(workspacePath, fileBus, { enabled: !!fileBus && !!workspacePath }).count > 0;
 
   const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const modeMenuRef = useRef<HTMLDivElement>(null);

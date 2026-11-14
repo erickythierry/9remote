@@ -175,7 +175,7 @@ export default function GitPanel({ workspace, fileBus, onBack, onOpenFile }: Git
               vibrate();
               refreshRepos();
               window.dispatchEvent(new Event(GIT_REFRESH_EVENT));
-              refreshWorkspaceChangedCount(workspace);
+              refreshWorkspaceChangedCount(workspace, fileBus);
             }}
             className="p-1.5 bg-surface-2 hover:bg-surface-3 text-text rounded-brand transition-all duration-150 ease-out active:scale-[0.96]"
             title={t("common.refresh", { defaultValue: "Refresh" })}

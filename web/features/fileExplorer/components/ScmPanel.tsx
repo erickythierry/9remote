@@ -426,7 +426,7 @@ export default function ScmPanel({
       );
       if (!res?.success) return;
       window.dispatchEvent(new CustomEvent(GIT_REFRESH_EVENT));
-      refreshWorkspaceGit(workspace);
+      refreshWorkspaceGit(workspace, fileBus);
       reload();
       onBranchChanged?.();
     },

@@ -96,7 +96,7 @@ export default function WorktreePanel({
   const afterChange = () => {
     setError(null);
     load();
-    refreshWorkspaceGit(workspacePath);
+    refreshWorkspaceGit(workspacePath, fileBus);
     onChanged?.();
   };
 

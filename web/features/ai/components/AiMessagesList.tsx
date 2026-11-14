@@ -14,6 +14,7 @@ import { useI18n } from "@/shared/i18n";
 import { termLog } from "@/shared/utils/termLog";
 import { agentIconUrl, AGENT_ICON_CLS } from "@/features/terminal/constants/agentCli";
 import { useWorkspaceGit } from "@/features/terminal/hooks/useWorkspaceGit";
+import { useWorkspaceChangedCount } from "@/features/terminal/hooks/useWorkspaceChangedCount";
 import { OPEN_SESSION_EVENT } from "@/features/terminal/constants/terminalConfig";
 import { shortenHomePath } from "@/features/terminal/lib/workspaceGrouping";
 import { PAGE_BUDGET_BYTES, MAX_MOUNTED_BYTES, MAX_AUTO_PAGES, windowTop, opensMidTurn } from "../lib/messageWindow";
@@ -220,7 +221,9 @@ const AiEmptyState = memo(function AiEmptyState({ engine, engineMeta, workspaceP
   const [homedir, setHomedir] = useState<string | null>(null);
   // Same open-tag guard as SessionsModal: only a session that exists counts.
   const liveSessionIds = useLiveSessionIds();
-  const git = useWorkspaceGit(workspacePath, fileBus, { enabled: Boolean(workspacePath) });
+  const { branch } = useWorkspaceGit(workspacePath, fileBus, { enabled: Boolean(workspacePath) });
+  const { count: changedCount } = useWorkspaceChangedCount(workspacePath, fileBus, { enabled: Boolean(workspacePath) });
+  const git = { branch, dirty: changedCount > 0, changedCount };
 
   useEffect(() => {
     if (!workspacePath) return;

@@ -279,7 +279,8 @@ function TerminalRightPanel({
               refresh();
               treeActions?.refresh?.();
               if (typeof window !== "undefined") window.dispatchEvent(new Event(GIT_REFRESH_EVENT));
-              if (workspacePath) refreshWorkspaceChangedCount(workspacePath);
+              // Force (bypass TTL) so the badge numbers go live on this very click.
+              if (workspacePath) refreshWorkspaceChangedCount(workspacePath, activeFileBus);
             }}
             disabled={scanning}
             spinning={scanning}
