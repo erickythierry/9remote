@@ -309,6 +309,14 @@ function mirrorAiConversation(sessionId: string, event: string, data: any, engin
   setConversationId(sessionId, getSessionAgent(sessionId) || engine, convId, "hook");
 }
 
+// A failure that names its prompt releases the id: the prompt never became a turn,
+// so a Resend must run it instead of being acked as a repeat forever.
+function releaseFailedPrompt(sessionId: string, event: string, data?: any) {
+  if (!data?.promptId) return;
+  if (event !== "prompt_refused" && event !== "error") return;
+  seenPrompts.get(sessionId)?.delete(data.promptId);
+}
+
 // Only `thread/name/updated` signals a CLI-side rename; the transcript scan cannot see it.
 function mirrorThreadName(sessionId: string, event: string, data: any) {
   if (event !== "init" || !data?.threadName) return;
@@ -323,6 +331,7 @@ export function setupAiHandlers(socket: any, io: any, manager: AiManager = globa
       // Streaming events fire per chunk and cli_event fires per CLI notification —
       // logging them drowns the file (cli_event alone was 94% of ai:debug lines).
       if (event !== "delta" && event !== "thinking" && event !== "cli_event") logger.debug(`[ai] event: ${event} session: ${sessionId}`);
+      releaseFailedPrompt(sessionId, event, data);
       // Failures also get a line here — the pane's error cannot be traced back otherwise.
       if (event === "exit" && (data?.error || (data?.code != null && data.code !== 0))) {
         logger.warn(`[ai] exit: session=${sessionId} engine=${manager.getSession(sessionId)?.engine || "claude"} code=${data.code ?? "-"} error=${data.error || "-"}`);
@@ -345,6 +354,7 @@ export function setupAiHandlers(socket: any, io: any, manager: AiManager = globa
   // Fallback for tests or direct socket mocking
   if (!io || typeof io.emit !== "function") {
     const unsubscribe = manager.onEvent((sessionId: string, event: string, data?: any, seq?: number, epoch?: number) => {
+      releaseFailedPrompt(sessionId, event, data);
       try {
         socket.emit(AI_SOCKET_EVENTS.EVENT, { sessionId, event, data, seq, epoch });
       } catch {}
@@ -462,8 +472,10 @@ export function setupAiHandlers(socket: any, io: any, manager: AiManager = globa
       logger.info(`[ai] prompt: ${sessionId} (engine: ${session.engine}): ${message?.slice(0, 60)}`);
       // The pane has already dropped its log; a refused /clear would strand an empty chat — stop the turn instead.
       if (String(message).trim() === "/clear" && session.isTurnRunning) session.stop();
-      const res = session.sendPrompt(message, attachments);
-      cb?.({ ok: true, queued: Boolean((res as any)?.queued) });
+      const res = session.sendPrompt(message, attachments, promptId) as { queued?: boolean; refused?: boolean; error?: string } | undefined;
+      // Refused before any turn existed: say so — an ok ack is what kept this loss silent.
+      if (res?.refused) return cb?.({ ok: false, error: res.error });
+      cb?.({ ok: true, queued: Boolean(res?.queued) });
     } catch (err: any) {
       // Not run — a Resend under the same id must be allowed through.
       if (promptId) seenPrompts.get(sessionId)?.delete(promptId);

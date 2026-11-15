@@ -294,6 +294,7 @@ export interface PromptQueueItem {
   id: string;
   text: string;
   attachments?: any;
+  promptId?: string | null;
   // Held by the Claude TUI itself: mirrored from its transcript, so the chat cannot remove it.
   tui?: boolean;
   key?: string;
@@ -1233,7 +1234,7 @@ export class AiSession {
     this.flushSaveSnapshot();
   }
 
-  sendPrompt(prompt: string, attachments: any = null) {
+  sendPrompt(prompt: string, attachments: any = null, promptId: string | null = null) {
     if (this.terminal) return this._sendToTerminal(prompt, attachments);
     // /clear is a host-side reset, not a message.
     if (String(prompt).trim() === "/clear") {
@@ -1252,7 +1253,8 @@ export class AiSession {
       const item: PromptQueueItem = {
         id: `q-${Date.now()}-${++queueIdSeq}`,
         text: prompt,
-        attachments
+        attachments,
+        promptId
       };
       this.promptQueue.push(item);
       this.emitQueueUpdate();
@@ -1270,11 +1272,14 @@ export class AiSession {
     }
     // The adapter's busy-check first — a refused prompt must not log a turn nothing will answer.
     try {
-      this.adapter?.sendPrompt(prompt, attachments);
+      this.adapter?.sendPrompt(prompt, attachments, promptId);
     } catch (err: any) {
-      this.emitNormalized("prompt_refused", { text: prompt, reason: String(err?.message || err) });
+      const reason = String(err?.message || err);
+      // promptId lets the socket layer release the dedupe id: a resend must be able
+      // to run a prompt that never became a turn.
+      this.emitNormalized("prompt_refused", { text: prompt, promptId, reason });
       if (this.promptQueue?.length) this._drainQueue();
-      return;
+      return { refused: true, error: reason };
     }
     this.isTurnRunning = true;
     this.turnStartedAt = Date.now();
