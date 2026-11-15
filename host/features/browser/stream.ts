@@ -5,7 +5,6 @@ import {
   KEY_DEFINITIONS,
   STREAM_CLIPBOARD_MAX_CHARS,
   BROWSER_MOBILE_EMULATION,
-  BROWSER_TILE_SIZE,
   STREAM_ACK_DEAD_MS,
   STREAM_ACK_WINDOW,
   STREAM_EVERY_NTH,
@@ -19,11 +18,10 @@ import type { KeyDefinition } from "./constants.js";
 import { cachedUserAgentIdentity, identityOverride, mobileOverride, readUserAgentIdentity } from "./antiDetection.js";
 import { BROWSER_FLAG_TILES } from "./browserFrame.js";
 import crypto from "node:crypto";
-import { buildTilesBatch, decodeJpegRaw, diffTiles, makeGrid } from "./browserTileGrid.js";
-import { encodeTilesBatch } from "../remote/handlers/ScreenHandler.js";
+import { buildTilesBatch, computeTileSize, createScratchPool, decodeJpegRaw, diffTiles, makeGrid } from "./browserTileGrid.js";
 import type { CdpClient } from "./cdp.js";
 import type { UaIdentity } from "./antiDetection.js";
-import type { RawFrame, TileGrid } from "./browserTileGrid.js";
+import type { RawFrame, ScratchPool, TileGrid } from "./browserTileGrid.js";
 import { errorMessage } from "../../lib/errorMessage.js";
 import { createLogger } from "../../lib/logger.js";
 
@@ -35,7 +33,6 @@ interface StreamTile { tileIndex: number }
 export interface StreamPayload {
   targetId: string;
   seq: number;
-  image: Buffer;
   flags: number;
   meta: Record<string, unknown>;
   tiles: StreamTile[];
@@ -73,6 +70,9 @@ export interface StreamRecord {
   tileHashes: Map<number, number> | null;
   gridW: number;
   gridH: number;
+  tileSize: number;
+  scratch: ScratchPool;
+  verifyScratch: ScratchPool;
   lastJpegHash: string | null;
   tileGen: number;
   tileSentSeq: Map<number, number>;
@@ -265,7 +265,10 @@ async function startStreamInternal(client: CdpClient, id: string, viewport: View
     client, sessionId, detach, emit, size, scale, quality,
     seq: 0, lastSentAt: 0, stopped: false,
     inFlight: new Set(), pendingFrame: null,
-    tileHashes: null, gridW: 0, gridH: 0, lastJpegHash: null, tileGen: 0,
+    tileHashes: null, gridW: 0, gridH: 0, tileSize: 0, lastJpegHash: null, tileGen: 0,
+    // Encode scratch is per slot; verify gets its own pool — a repair can run
+    // while a live frame is still encoding and must not trample its buffers.
+    scratch: createScratchPool(), verifyScratch: createScratchPool(),
     // tileIndex -> seq that last delivered it — lets a verify request tell
     // "client never got this tile" (sent AFTER its last full frame) apart
     // from "client has it via the full frame" (no hash claim needed).
@@ -439,8 +442,11 @@ async function sendFrameLocked(record: StreamRecord, targetId: string, params: S
     record.tileHashes = null;
     record.gridW = raw.width;
     record.gridH = raw.height;
+    // Geometry follows the raster: past maxTiles the grid grows its tiles
+    // instead of multiplying per-frame encode work (remote's _applyTileGeometry).
+    record.tileSize = computeTileSize(raw.width, raw.height);
   }
-  const grid = makeGrid(raw.width, raw.height, BROWSER_TILE_SIZE);
+  const grid = makeGrid(raw.width, raw.height, record.tileSize);
   const diffed = diffTiles(record.tileHashes, raw, grid);
   const hashes = diffed.hashes;
   // Verify-repair reads pixels AND hashes from this very decode — a fresh
@@ -455,8 +461,8 @@ async function sendFrameLocked(record: StreamRecord, targetId: string, params: S
     return false;
   }
   // Remote desktop pipeline: 100% tiles, wire-chunked under 48KB, worker-decoded.
-  const tiles = await buildTilesBatch(raw, grid, diffed.changed, hashes, record.quality);
-  const payload: StreamPayload = { targetId, seq, image: encodeTilesBatch(tiles, now), flags: BROWSER_FLAG_TILES, meta, tiles };
+  const tiles = await buildTilesBatch(raw, grid, diffed.changed, hashes, record.quality, record.scratch);
+  const payload: StreamPayload = { targetId, seq, flags: BROWSER_FLAG_TILES, meta, tiles };
   const dims = dimsIfChanged(record, targetId, raw, grid, meta);
   if (dims) payload.dims = dims;
   if (record.emit(payload, now) === false) {
@@ -580,12 +586,12 @@ export async function compareRecordTileHashes(record: StreamRecord, id: string, 
     }
     if (!changedIndices.length) return false;
 
-    const tiles = await buildTilesBatch(raw, grid, changedIndices, hashes, record.quality);
+    const tiles = await buildTilesBatch(raw, grid, changedIndices, hashes, record.quality, record.verifyScratch);
     if (record.stopped) return false;
     const now = Date.now();
     const meta: Record<string, unknown> = { frameW: raw.width, frameH: raw.height, deviceWidth: record.size.width, deviceHeight: record.size.height };
     record.seq += 1;
-    const payload: StreamPayload = { targetId: id, seq: record.seq, image: encodeTilesBatch(tiles, now), flags: BROWSER_FLAG_TILES, meta, tiles };
+    const payload: StreamPayload = { targetId: id, seq: record.seq, flags: BROWSER_FLAG_TILES, meta, tiles };
     // A client repairing with empty hashes may be a fresh pane: always re-announce the size.
     if (fresh) record.dimsKey = null;
     const dims = dimsIfChanged(record, id, raw, grid, meta);
