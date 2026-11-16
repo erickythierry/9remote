@@ -57,6 +57,10 @@ export function handleWsStateChange(pm: ProtocolManagerContext, state: string) {
 
 export function handleRtcStateChange(pm: ProtocolManagerContext, state: string) {
   if (state === ADAPTER_STATE.open) {
+    if (pm._wsCarryUntil) {
+      pm._wsCarryUntil = 0;
+      termLog("switch", "rtc reopened → control back on rtc");
+    }
     const isRtcReconnect = pm._onConnectFired;
     clearTimeout(pm._wsFallbackTimer ?? undefined);
     pm._rtcCallbacks.onUpgrade?.(pm._adapters.get("rtc")?.typeDetail || "dc-stun");

@@ -158,6 +158,12 @@ export type ProtocolManagerContext = {
   _ackReqs: Map<string, { event: string; args: unknown[]; tries: number; sq?: number }>;
   _admitQueue: string[];
   _admitKickAt: number;
+  _wsCarryUntil: number;
+  _rttPending: Map<string, { timer: ReturnType<typeof setTimeout>; resolve: (alive: boolean | null) => void; adapter: ProtocolAdapter }>;
+  _rttSeq: number;
+  carryControlOnWs?(reason?: string): boolean;
+  _sendOnAdapter(adapter: ProtocolAdapter, env: { event: string; args?: unknown[]; ackId?: string | null; sq?: number }): boolean;
+  _flushBuffer(): void;
   _anyAdapterReady(): boolean;
   _pickAdapter(channel: TransportChannel): ProtocolAdapter | null;
   _sendControl(event: string, args: unknown[]): void;

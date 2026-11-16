@@ -87,7 +87,7 @@ export function initialState(): Pick<ProtocolManagerContext,
   "_connectionMode" | "_lastWsState" | "_rawSocket" | "_onConnectFired" |
   "_rtcSignalingHandler" | "_sig" | "_sigDestroyed" | "_sigBuffer" | "_wsFallbackTimer" |
   "_peerSeqCtl" | "_seqEpoch" | "_outLog" | "_intakeSeq" |
-  "_ackReqs" | "_admitQueue" | "_admitKickAt"> {
+  "_ackReqs" | "_admitQueue" | "_admitKickAt" | "_wsCarryUntil" | "_rttPending" | "_rttSeq"> {
   return {
     _adapters: new Map(),   // id → adapter instance
     _pendingAcks: new Map(), // ackId → callback (carrier-agnostic)
@@ -111,6 +111,10 @@ export function initialState(): Pick<ProtocolManagerContext,
     // host acts, so we don't spin offers the host will only refuse again.
     _awaitingApproval: false,
     _ackTimeoutMs: RTC_RESTART.ackTimeoutMs,
+    _wsCarryUntil: 0,       // control on WS until this time (dead RTC write path)
+    // Carrier RTT probes in flight — id → {timer, resolve, adapter}.
+    _rttPending: new Map(),
+    _rttSeq: 0,
 
     // Resume-from-background probe state. OS suspends the tab → iceConnectionState
     // events deferred → RTC may report "open" while dead. Track when we went hidden

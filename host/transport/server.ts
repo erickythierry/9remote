@@ -252,7 +252,7 @@ function syncClientSession(socket: HostEndpoint): void {
   issueKeyToPairedDevice(socket);
   const info = (setupTerminalSocket as TerminalSocketHandler)._buildServerInfo?.();
   if (info) emitHostEvent(socket, "serverInfo", info);
-  emitHostEvent(socket, "srvCaps", { env2: 1, fragCtl: 1, seqCtl: 1, inputAck: 1, promptDedupe: 1 });
+  emitHostEvent(socket, "srvCaps", { env2: 1, fragCtl: 1, seqCtl: 1, inputAck: 1, promptDedupe: 1, rttCtl: 1 });
   emitHostEvent(socket, "tunnel:updated", getTunnelPayload());
 }
 

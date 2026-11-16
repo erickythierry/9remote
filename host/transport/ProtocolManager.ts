@@ -38,7 +38,9 @@ type AdapterStats = { binChunks: number; b64Chunks: number; sentRtc: number; sen
 // Retry cadence when a carrier refuses the ring's unsent tail (WS output backpressure).
 const SHIP_RETRY_MS = 20;
 type GapRange = { from?: number; to?: number };
-type InboundEnvelope = SeqEnvelope & { event: string; _manual?: boolean };
+type InboundEnvelope = SeqEnvelope & { event: string; _manual?: boolean; _src?: "rtc" | "ws" };
+// Unsequenced sends (RTT echo) carry no sq.
+type OutboundEnvelope = Omit<SequencedEntry, "sq" | "ackId"> & { sq?: number; ackId?: string | null };
 type TileRef = { tileIndex: number };
 type TileEnvelope = { tiles: TileRef[]; timestamp?: number };
 type PeerCapabilities = { binOut?: boolean; env2?: boolean; fragCtl?: boolean; hb?: boolean; seqCtl?: boolean };
@@ -590,7 +592,7 @@ export class ProtocolManager {
   }
 
   /** One envelope on the best carrier, stamped with seq/epoch/watermark. */
-  _sendOn(adapter: ProtocolAdapter, env: SequencedEntry): boolean {
+  _sendOn(adapter: ProtocolAdapter, env: OutboundEnvelope): boolean {
     const wire = {
       event: env.event,
       args: env.args || [],
@@ -668,6 +670,9 @@ export class ProtocolManager {
       : (wrapped ? wsArgs?.[0] : { event, args: wsArgs, ackId: null });
     if (!isRecord(raw) || typeof raw.event !== "string" || !raw.event) return;
     const env = raw as InboundEnvelope;
+    // The receiving lane travels with the envelope so transport-level replies
+    // (RTT echo) answer on the same carrier instead of a lane that may be dying.
+    env._src = source === "rtc" ? "rtc" : "ws";
     // Who already dispatched this to socket.io handlers: RTC and the __env
     // wrapper bypass socket.io's pipeline; a plain WS event on a REAL socket
     // went through it (and socket.use) — invoking handlers again would double-fire.
@@ -703,6 +708,16 @@ export class ProtocolManager {
       case STREAM_EVENTS.GAP_MISS:
         this._intakeSeq.gapMissed((env.args?.[0] as GapRange | undefined)?.from as number);
         return;
+      case STREAM_EVENTS.RTT: {
+        // Transport-level liveness echo — answered at the PM, never a feature,
+        // so both carriers share one probe. The client correlates by id.
+        const same = env._src && this._adapters.get(env._src)?.ready ? this._adapters.get(env._src) : null;
+        const adapter = same || this._pickAdapter(CHANNELS.control);
+        if (adapter) this._sendOn(adapter, { event: STREAM_EVENTS.RTT_ACK, args: [env.args?.[0]] });
+        return;
+      }
+      case STREAM_EVENTS.RTT_ACK:
+        return; // server-only: a client never probes itself
       case "caps":
         // Metadata first, then fall through — SessionHandler listens for "caps"
         // (fragOut negotiation) exactly like any application event.
