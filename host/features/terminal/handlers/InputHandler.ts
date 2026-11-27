@@ -4,6 +4,8 @@ import { getConversation, setSessionAgent, setConversationId, setLastPrompt } fr
 import { agentIdFromLaunchLine, parseResumeLine } from "../agentCatalog.js";
 import { resumeCommand } from "../agentHistory.js";
 import { surfaceAgent } from "../customAgents.js";
+import { engineFromAgent } from "../conversationModes.js";
+import { chatOptionFlags } from "../../ai/aiManager.js";
 import { RESIZE_MIN_COLS, RESIZE_MIN_ROWS, RESIZE_MAX_COLS, RESIZE_MAX_ROWS, RESIZE_SHRINK_SETTLE_MS } from "../constants.js";
 import { setClipboardFromFile } from "../../../lib/clipboardSystem.js";
 import fs from "fs";
@@ -137,8 +139,9 @@ export function setupInputHandlers(socket: unknown, sessions: Map<string, Termin
     const conv = getConversation(sessionId);
     // The engine, not the surface: a chat session records "claude-ui", and resumeCommand
     // only knows engine ids — it would answer null and the CLI would exit unrecovered.
-    const line = conv && resumeCommand(surfaceAgent(conv.agent), conv.id, true);
-    if (!line) return;
+    const base = conv && resumeCommand(surfaceAgent(conv.agent), conv.id, true);
+    if (!base) return;
+    const line = [base, chatOptionFlags(sessionId, engineFromAgent(conv.agent))].filter(Boolean).join(" ");
     const send = (data: string) => {
       if (session.daemon && daemonClient.isConnected()) return daemonClient.sendInput(sessionId, data);
       if (session.pty) session.pty.write(data);

@@ -17,6 +17,8 @@ import { setupPushHandlers } from "./handlers/PushHandler.js";
 import { reconcileClaudeEnv, autoEnableInstalledHooks, reconcileCodexTrust } from "./hookManager.js";
 import { isMcpEnabled, syncMcpConfig, MCP_CLIENTS } from "../../mcp/mcpConfig.js";
 import { learnLauncherProfiles } from "../ai/claudeProfile.js";
+import { chatOptionFlags } from "../ai/aiManager.js";
+import { engineFromAgent } from "./conversationModes.js";
 import { readSettings } from "../../lib/settings.js";
 import { markSubscriptionDisconnected } from "./pushManager.js";
 import { clearNotification } from "./notificationManager.js";
@@ -209,7 +211,8 @@ async function respawnPendingSessions() {
       const conv = getConversation(sessionId);
       const engine = conv && surfaceAgent(conv.agent);
       const line = engine && conv.id && resumeCommand(engine, conv.id);
-      if (line) setTimeout(() => sendTerminalInput(sessionId, session, `${CLEAR_LINE}${line}\r`), RESPAWN_RESUME_DELAY_MS);
+      const full = line && [line, chatOptionFlags(sessionId, engineFromAgent(engine))].filter(Boolean).join(" ");
+      if (full) setTimeout(() => sendTerminalInput(sessionId, session, `${CLEAR_LINE}${full}\r`), RESPAWN_RESUME_DELAY_MS);
     } catch (e) {
       termLogger.warn(`[respawn] session ${sessionId} failed: ${errMsg(e)}`);
     }

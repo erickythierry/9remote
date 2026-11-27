@@ -75,7 +75,7 @@ export function aiSnapshotFile(sessionId: string, engine: string): string {
   return path.join(AI_SESSIONS_DIR, `${engine}-${safe}.json`);
 }
 
-function loadSessionSnapshot(sessionId: string, engine: string): any {
+export function loadSessionSnapshot(sessionId: string, engine: string): any {
   try {
     const raw = fs.readFileSync(aiSnapshotFile(sessionId, engine), "utf8");
     const snap = JSON.parse(raw);

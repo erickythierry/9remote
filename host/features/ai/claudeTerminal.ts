@@ -30,6 +30,14 @@ const MODE_RE = /^[A-Za-z]+$/;
 // Model and effort are typed as slash-command arguments and as launch flags: a bare id only.
 const OPTION_RE = /^[\w.:@/[\]-]+$/;
 const READ_CHUNK = 1 << 20;
+
+// Quoted: ids like `x[1m]` are globs to the shell.
+export function optionFlags(model?: string, effort?: string): string {
+  const flags = [];
+  if (model && OPTION_RE.test(model)) flags.push(`--model '${model}'`);
+  if (effort && OPTION_RE.test(effort)) flags.push(`--effort '${effort}'`);
+  return flags.join(" ");
+}
 const ARROW_DOWN = "\x1b[B";
 
 // Claude Code's folder trust, as its config records it; a trusted ancestor covers the folder too.
@@ -263,10 +271,7 @@ export class ClaudeTerminal {
     const perm = mode === "bypassPermissions"
       ? agent?.yolo
       : (MODE_RE.test(mode) && mode !== "default" ? `--permission-mode ${mode}` : "");
-    // Quoted: ids like `x[1m]` are globs to the shell.
-    const model = OPTION_RE.test(s.model) ? `--model '${s.model}'` : "";
-    const effort = OPTION_RE.test(s.effort) ? `--effort '${s.effort}'` : "";
-    return [cmd, fresh ? `--session-id ${s.cliSessionId}` : `--resume ${s.cliSessionId}`, perm, model, effort].filter(Boolean).join(" ");
+    return [cmd, fresh ? `--session-id ${s.cliSessionId}` : `--resume ${s.cliSessionId}`, perm, optionFlags(s.model, s.effort)].filter(Boolean).join(" ");
   }
 
   async send(prompt: string, attachments: AttachmentInput[] | null, queued: PromptQueueItem | null = null) {

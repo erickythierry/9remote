@@ -2,7 +2,7 @@
 // The host owns the switch: it knows the conversation and can move the daemon's AI
 // session, neither of which a client may decide on its own.
 import * as daemonClient from "./ptyDaemonClient.js";
-import { globalAiManager } from "../ai/aiManager.js";
+import { globalAiManager, chatOptionFlags } from "../ai/aiManager.js";
 import { resumeCommand } from "./agentHistory.js";
 import { agentById } from "./agentCatalog.js";
 import { broadcast } from "../../transport/broadcast.js";
@@ -140,12 +140,15 @@ function leaveUi(sessionId: string, session: TerminalSession, conv: Conversation
   // Grab the chat's dir before its CLI dies: the resume line must run there, not
   // wherever the idle shell beneath happens to sit.
   const chatCwd = globalAiManager.getSession(sessionId)?.cwd || null;
-  stopChatCli(sessionId);
   const surface = surfaceAgent(conv?.agent || session.agent);
   const engine = engineFromAgent(surface);
-  const line = conv?.id
+  // Read before stopChatCli: destroying the chat deletes its snapshot.
+  const flags = chatOptionFlags(sessionId, engine);
+  stopChatCli(sessionId);
+  const base = conv?.id
     ? resumeCommand(surface, conv.id, true)
     : (agentById(surface)?.cmd || engine);
+  const line = base && [base, flags].filter(Boolean).join(" ");
   if (!line) return;
   exitTui(sessionId, session);
   // Align the shell with the chat's dir when the two drifted apart (chat in a

@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import { execFile } from "node:child_process";
 import { AI_ENGINES, ORPHAN_SWEEP_INTERVAL_MS, AI_IDLE_TICK_MS, STALE_CHAT_MS, ORPHAN_CLAUDE_GRACE_MS } from "./constants.js";
-import { AiSession, aiSnapshotFile } from "./aiSession.js";
+import { AiSession, aiSnapshotFile, loadSessionSnapshot } from "./aiSession.js";
+import { optionFlags } from "./claudeTerminal.js";
 import * as daemonClient from "../terminal/ptyDaemonClient.js";
 import { createLogger } from "../../lib/logger.js";
 import { registerDoneReleaser } from "../terminal/statusManager.js";
@@ -105,6 +106,13 @@ export class AiManager {
 
 // Global instance for agent daemon
 export const globalAiManager = new AiManager();
+
+// A resume line typed into the terminal must carry the chat's model/effort, or the TUI comes back on the CLI default.
+export function chatOptionFlags(sessionId: string, engine: string | null | undefined): string {
+  if (engine !== AI_ENGINES.CLAUDE) return "";
+  const src = globalAiManager.getSession(sessionId) || loadSessionSnapshot(sessionId, engine);
+  return src ? optionFlags(src.model, src.effort) : "";
+}
 
 // Daemon-held CLI procs are keyed by chat id; a proc whose chat no longer exists (a
 // stop RPC that never landed, a snapshot pruned while the agent was down) is RAM held
