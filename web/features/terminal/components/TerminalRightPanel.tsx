@@ -15,7 +15,7 @@ import { GIT_REFRESH_EVENT } from "@/features/fileExplorer/constants/fileExplore
 import { useFileBusStore } from "@/shared/stores/fileBusStore";
 import ConfirmDialog from "@/shared/components/ui/ConfirmDialog";
 import ExplorerPanel from "@/features/fileExplorer/components/ExplorerPanel";
-import ScmPanel from "@/features/fileExplorer/components/ScmPanel";
+import SourceControlPanel from "@/features/fileExplorer/components/SourceControlPanel";
 
 const TABS = [
   { key: "files", icon: Files, labelKey: "workspaces.tabFiles" },
@@ -75,9 +75,9 @@ function TerminalRightPanel({
   const activeFileBus = fileBus || useFileBusStore.getState();
   // A persisted "trees" tab must not strand the panel on hidden content
   const activeTab = tab === "trees" ? "git" : tab;
-  const { repos, refresh: refreshRepos, scanning, deep, scanDeeper } = useWorkspaceRepos(workspacePath, activeFileBus);
+  const { repos, refresh: refreshRepos, scanning } = useWorkspaceRepos(workspacePath, activeFileBus);
   // Polled while the tab is visible; without it the badge freezes at the scan-time count.
-  const { perRepo: livePerRepo, syncPerRepo } = useWorkspaceChangedCount(workspacePath, activeFileBus);
+  const { perRepo: livePerRepo } = useWorkspaceChangedCount(workspacePath, activeFileBus);
   // The files tab may be revealed at a pane's live cwd; the other tabs stay workspace-rooted
   const effectiveFilesRoot = filesRoot || workspacePath;
   const { roots, refresh: refreshRoots } = useWorkspaceRoots(effectiveFilesRoot, activeFileBus);
@@ -101,22 +101,10 @@ function TerminalRightPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveBranch, workspacePath]);
 
-  // Three filters, cheapest first: repos the user marked reference-only never show;
-  // unchanged repos hide until asked for; and only the open repo mounts an ScmPanel, so
-  // N clones cost one `git status` rather than N. Both choices are per-workspace, hence
-  // the forWorkspace stamp — otherwise another workspace's repo stays marked open.
-  const [gitView, setGitView] = useState<{ forWorkspace: string; showClean: boolean; openRepo: string | null }>({ forWorkspace: workspacePath || "", showClean: true, openRepo: null });
-  const view = gitView.forWorkspace === workspacePath ? gitView : { showClean: true, openRepo: null };
-  const showCleanRepos = view.showClean;
-  const openRepo = view.openRepo; // null = auto-open a lone repo, "" = all collapsed
-  const setShowCleanRepos = (showClean: boolean) => setGitView({ ...view, forWorkspace: workspacePath || "", showClean });
-  const setOpenRepo = (repo: string | null) => setGitView({ ...view, forWorkspace: workspacePath || "", openRepo: repo });
-
   const hiddenSet = new Set(hiddenRepos);
   // The live per-repo counts win over the ones baked into the scan result: the scan is
   // refreshed by hand, the counts are polled, and the pane badge reads the same numbers.
   const countOf = (repo: any) => changedPerRepo[repo.path] ?? livePerRepo[repo.path] ?? repo.changedCount ?? 0;
-  const isMainRepo = (repo: any) => !repo.relPath || repo.path === workspacePath;
   const visibleRepos = repos.filter((r: any) => !hiddenSet.has(r.path));
   const dirtyRepos = visibleRepos.filter((r: any) => countOf(r) > 0);
   // Badge on the Git tab: total changed files across the workspace's repos
@@ -128,17 +116,6 @@ function TerminalRightPanel({
       if (typeof window !== "undefined") window.dispatchEvent(new Event(GIT_REFRESH_EVENT));
     }
   }, [dirtyCount]);
-  // Main repo is kept visible even when unchanged so its branch and push actions stay accessible.
-  const gitRepos = showCleanRepos ? visibleRepos : visibleRepos.filter((r: any) => countOf(r) > 0 || isMainRepo(r));
-  const hiddenCleanCount = showCleanRepos ? 0 : visibleRepos.length - gitRepos.length;
-  const mutedCount = repos.length - visibleRepos.length;
-  // With a single repo in play there is nothing to choose between, so open it outright.
-  const activeRepo = openRepo ?? (gitRepos.length === 1 ? gitRepos[0].path : null);
-
-  const hideRepo = (repoPath: string) => onHiddenReposChange?.([...hiddenRepos, repoPath]);
-  // Nested repos only: the workspace root has no relPath, and hiding it would leave this
-  // tab permanently empty with no obvious way back.
-  const canHideRepo = (repo: any) => !!onHiddenReposChange && !isMainRepo(repo);
 
   // Two visible tabs (trees is hidden) leave room for labels even at min width.
   const showTabLabels = !isDesktop || width >= RIGHT_PANEL_WIDTH.min;
@@ -470,53 +447,7 @@ function TerminalRightPanel({
             </div>
           )
         ) : activeTab === "git" ? (
-          <div className="flex-1 min-h-0 overflow-y-auto modal-scrollable">
-            {/* A workspace holding many clones would otherwise list every one of them and
-                mount a git-status panel each. Only repos with changes show by default. */}
-            {gitRepos.map((repo) => {
-              const { ahead = 0, behind = 0 } = syncPerRepo?.[repo.path] || {};
-              return (
-                <RepoSection
-                  key={repo.path}
-                  repo={repo}
-                  changedCount={countOf(repo)}
-                  ahead={ahead}
-                  behind={behind}
-                  isOpen={activeRepo === repo.path}
-                  onToggle={() => setOpenRepo(activeRepo === repo.path ? "" : repo.path)}
-                  onHide={canHideRepo(repo) ? () => hideRepo(repo.path) : null}
-                >
-                  <ScmPanel workspace={repo.path} fileBus={activeFileBus} onOpenFile={onOpenFile} tagDiffWithRepo onBranchChanged={refreshRepos} />
-                </RepoSection>
-              );
-            })}
-
-            {!gitRepos.length && !scanning && (
-              <p className="p-4 text-xs text-text-subtle italic">
-                {showCleanRepos ? t("workspaces.emptyWorkspace") : t("git.noChanges")}
-              </p>
-            )}
-
-            {/* Only drawn when it has something to offer — an empty bordered strip under
-                an empty list reads as a broken panel. */}
-            {(hiddenCleanCount > 0 || mutedCount > 0 || !deep) && (
-            <div className="border-t border-border-subtle mt-1">
-              {hiddenCleanCount > 0 && (
-                <FooterAction onClick={() => setShowCleanRepos(true)}>
-                  {t("workspaces.showCleanRepos", { count: hiddenCleanCount })}
-                </FooterAction>
-              )}
-              {mutedCount > 0 && (
-                <FooterAction onClick={() => onHiddenReposChange?.([])}>
-                  {t("workspaces.showHiddenRepos", { count: mutedCount })}
-                </FooterAction>
-              )}
-              {!deep && (
-                <FooterAction onClick={scanDeeper}>{t("workspaces.scanDeeper")}</FooterAction>
-              )}
-            </div>
-            )}
-          </div>
+          <SourceControlPanel workspace={workspacePath} fileBus={activeFileBus} onOpenFile={onOpenFile} embedded hiddenRepos={hiddenRepos} onHiddenReposChange={onHiddenReposChange} />
         ) : null}
       </div>
 
@@ -750,84 +681,7 @@ function SearchOptBtn({
   );
 }
 
-function FooterAction({ onClick, children }: { onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      onClick={() => { vibrate(); onClick(); }}
-      className="w-full px-3 py-1.5 text-[11px] text-text-subtle hover:text-text hover:bg-surface-2 transition-colors text-left"
-    >
-      {children}
-    </button>
-  );
-}
 
-// Collapsed by default: mounting a ScmPanel per repo means one `git status` per repo.
-function RepoSection({
-  repo,
-  changedCount = 0,
-  ahead = 0,
-  behind = 0,
-  isOpen,
-  onToggle,
-  onHide,
-  children
-}: {
-  repo: any;
-  changedCount?: number;
-  ahead?: number;
-  behind?: number;
-  isOpen?: boolean;
-  onToggle: () => void;
-  onHide?: (() => void) | null;
-  children: React.ReactNode;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="border-b border-border-subtle last:border-0">
-      <button
-        onClick={() => { vibrate(); onToggle(); }}
-        className="group/repo w-full sticky top-0 z-10 px-2 py-1 flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-text-muted hover:text-text bg-surface-3 border-b border-border-subtle transition-colors"
-      >
-        <ChevronRight size={11} className={`flex-shrink-0 transition-transform duration-150 ${isOpen ? "rotate-90" : ""}`} />
-        <span className="truncate flex-1 text-left" title={repo.relPath || repo.name}>{repo.relPath || repo.name}</span>
-        {ahead > 0 && (
-          <span
-            className="text-[10px] font-medium px-1.5 rounded-brand bg-brand-500/15 text-brand-500 normal-case tracking-normal flex-shrink-0"
-            title={`${ahead} to push`}
-          >
-            ↑{ahead}
-          </span>
-        )}
-        {behind > 0 && (
-          <span
-            className="text-[10px] font-medium px-1.5 rounded-brand bg-surface-3 text-text-muted normal-case tracking-normal flex-shrink-0"
-            title={`${behind} to pull`}
-          >
-            ↓{behind}
-          </span>
-        )}
-        {repo.branch && <span className="text-text-subtle normal-case tracking-normal truncate max-w-[45%]" title={repo.branch}>{repo.branch}</span>}
-        {changedCount > 0 && (
-          <span className="px-1 rounded-[2px] bg-brand-500/15 text-brand-500 normal-case tracking-normal flex-shrink-0">
-            {changedCount}
-          </span>
-        )}
-        {onHide && (
-          <span
-            role="button"
-            tabIndex={-1}
-            onClick={(e) => { e.stopPropagation(); vibrate(); onHide(); }}
-            className="p-0.5 text-text-subtle hover:text-text flex-shrink-0 opacity-100 sm:opacity-0 sm:group-hover/repo:opacity-100 transition-opacity"
-            title={t("workspaces.hideRepo")}
-          >
-            <EyeOff size={11} />
-          </span>
-        )}
-      </button>
-      {isOpen && children}
-    </div>
-  );
-}
 
 // Props are stabilized upstream (memoized panel descriptors, `nav`, store actions), so
 // this only re-renders when something it actually shows changed.

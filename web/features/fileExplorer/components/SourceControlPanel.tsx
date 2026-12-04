@@ -10,7 +10,8 @@ import {
   ExternalLink,
   Copy,
   Terminal,
-  Loader2
+  Loader2,
+  EyeOff
 } from "@/shared/components/ui/Icon";
 import { useI18n } from "@/shared/i18n";
 import { vibrate } from "@/shared/utils/vibration";
@@ -104,23 +105,31 @@ interface SourceControlPanelProps {
   fileBus: any;
   onOpenFile?: (path: string) => void;
   onActiveRepoChange?: (path: string) => void;
+  // Host already draws a header with refresh (terminal right panel tab bar)
+  embedded?: boolean;
+  hiddenRepos?: string[];
+  onHiddenReposChange?: (repos: string[]) => void;
 }
 
 export default function SourceControlPanel({
   workspace,
   fileBus,
   onOpenFile,
-  onActiveRepoChange
+  onActiveRepoChange,
+  embedded = false,
+  hiddenRepos = [],
+  onHiddenReposChange
 }: SourceControlPanelProps) {
   const { t } = useI18n();
 
-  const { repos = [], refresh: refreshRepos, scanning, deep, scanDeeper } = useWorkspaceRepos(workspace, fileBus) as {
+  const { repos: allRepos = [], refresh: refreshRepos, scanning, deep, scanDeeper } = useWorkspaceRepos(workspace, fileBus) as {
     repos: WorkspaceRepoItem[];
     refresh: () => void;
     scanning: boolean;
     deep: boolean;
     scanDeeper: () => void;
   };
+  const repos = useMemo(() => allRepos.filter((r) => !hiddenRepos.includes(r.path)), [allRepos, hiddenRepos]);
   const { perRepo: livePerRepo, syncPerRepo } = useWorkspaceChangedCount(workspace, fileBus) as {
     perRepo: Record<string, number>;
     syncPerRepo?: Record<string, { ahead?: number; behind?: number }>;
@@ -377,9 +386,9 @@ export default function SourceControlPanel({
   };
 
   return (
-    <div className="flex flex-col h-full bg-surface select-none">
+    <div className={`flex flex-col h-full select-none ${embedded ? "" : "bg-surface"}`}>
       {/* Title bar (matches VS Code panel header) */}
-      <div
+      {!embedded && <div
         style={{ height: PANEL_HEADER_HEIGHT }}
         className="bg-surface px-3 border-b border-border flex items-center justify-between flex-shrink-0"
       >
@@ -422,7 +431,7 @@ export default function SourceControlPanel({
             <MoreHorizontal size={14} />
           </button>
         </div>
-      </div>
+      </div>}
 
       <div className="flex-1 min-h-0 overflow-y-auto modal-scrollable flex flex-col">
         {/* Section 1: Repositórios */}
@@ -465,6 +474,16 @@ export default function SourceControlPanel({
               )}
 
               {repoTree.map((rootNode) => renderRepoItem(rootNode, 0))}
+
+              {embedded && !deep && (
+                <button
+                  type="button"
+                  onClick={() => { vibrate(10); scanDeeper(); }}
+                  className="w-full px-3 py-1.5 text-[11px] text-text-subtle hover:text-text hover:bg-surface-2 transition-colors text-left"
+                >
+                  {t("workspaces.scanDeeper")}
+                </button>
+              )}
             </div>
           )}
         </div>
@@ -505,6 +524,16 @@ export default function SourceControlPanel({
               />
             </div>
           )}
+
+          {onHiddenReposChange && hiddenRepos.length > 0 && (
+            <button
+              type="button"
+              onClick={() => { vibrate(10); onHiddenReposChange([]); }}
+              className="w-full px-3 py-1.5 text-[11px] text-text-subtle hover:text-text hover:bg-surface-2 border-t border-border-subtle transition-colors text-left shrink-0"
+            >
+              {t("workspaces.showHiddenRepos", { count: hiddenRepos.length })}
+            </button>
+          )}
         </div>
       </div>
 
@@ -540,6 +569,19 @@ export default function SourceControlPanel({
             <GitBranch size={12} className="text-text-muted" />
             <span>{t("git.push", { defaultValue: "Push" })}</span>
           </button>
+          {onHiddenReposChange && repoMenu.repo.relPath && repoMenu.repo.path !== workspace && (
+            <button
+              type="button"
+              onClick={() => {
+                onHiddenReposChange([...hiddenRepos, repoMenu.repo.path]);
+                setRepoMenu(null);
+              }}
+              className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-surface-2 text-left"
+            >
+              <EyeOff size={12} className="text-text-muted" />
+              <span>{t("workspaces.hideRepo")}</span>
+            </button>
+          )}
           <div className="my-1 border-t border-border" />
           <button
             type="button"
