@@ -1,13 +1,15 @@
 /**
  * Gates a claude chat answers for the TUI in its terminal (localhost-only). AskUserQuestion
  * (PreToolUse) is not held: the TUI shows its dialog and the chat mirrors it (claudeTerminal.ts).
+ * With the bridge mod loaded, the mod asks the chat first (api/claudeMod.ts); this gate only sees
+ * a question the chat did not answer.
  * Permission dialogs (PermissionRequest) and elicitations hold, and the chat's answer becomes
  * the hook's output. No answer (no chat, skipped, timed out): an empty body leaves the TUI to ask.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { jsonErr } from "../lib/router.js";
 import { globalAiManager } from "../features/ai/aiManager.js";
-import { PERMISSION_GATE_PREFIX, openQuestions } from "../features/ai/claudeTerminal.js";
+import { PERMISSION_GATE_PREFIX, openQuestions, handedBackQuestions } from "../features/ai/claudeTerminal.js";
 import { getSessionAgent } from "../features/terminal/statusManager.js";
 import { isTuiChatSurface } from "../features/terminal/conversationModes.js";
 import { CLAUDE_QUESTION_WAIT_MS } from "../features/ai/constants.js";
@@ -35,6 +37,8 @@ export async function handleQuestionPost(req: IncomingMessage, res: ServerRespon
     const input = hook?.tool_input || {};
     const id = String(hook.tool_use_id || "");
     if (hook.tool_name !== "AskUserQuestion" || !id || !Array.isArray(input.questions) || !input.questions.length) return res.end();
+    // The chat already showed it through the mod (api/claudeMod.ts) and handed it back: the TUI dialog alone asks.
+    if (handedBackQuestions.delete(id)) return res.end();
     if (!openQuestions.has(sessionId)) openQuestions.set(sessionId, new Map());
     openQuestions.get(sessionId)!.set(id, { questions: input.questions });
     terminal?.mirrorQuestion(id, { questions: input.questions });

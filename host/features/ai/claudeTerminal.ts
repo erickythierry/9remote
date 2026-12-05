@@ -125,6 +125,8 @@ const ARROW_RIGHT = "\x1b[C";
 
 // AskUserQuestion dialogs open in the TUI, by terminal session then tool_use id; the chat shows each as a card.
 export const openQuestions = new Map<string, Map<string, { questions: any[] }>>();
+// tool_use ids the chat already showed through the mod and handed back to the TUI dialog; the PreToolUse gate must not show them again.
+export const handedBackQuestions = new Set<string>();
 
 // The keys that answer the TUI's dialog: a digit picks (and advances), multiSelect toggles then moves on,
 // and a dialog with several steps ends on a review whose option 1 submits. null when an answer is no option label.

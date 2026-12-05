@@ -1,14 +1,20 @@
 /**
  * Lifecycle events from the nineremote-bridge mod (host/claudeMod) loaded in a chat's Claude TUI
- * (localhost-only). They tell the chat when a turn starts and ends and which conversation the TUI is on.
+ * (localhost-only). They tell the chat when a turn starts and ends and which conversation the TUI is on,
+ * and let the chat answer an AskUserQuestion with no keys typed into the TUI.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { jsonOk, jsonErr } from "../lib/router.js";
 import { globalAiManager } from "../features/ai/aiManager.js";
+import { handedBackQuestions } from "../features/ai/claudeTerminal.js";
 import { CLAUDE_SESSION_ID_RE } from "../features/ai/claudeTranscript.js";
-import { CLAUDE_MOD_EVENTS, type ClaudeModEvent } from "../features/ai/constants.js";
+import { CLAUDE_MOD_EVENTS, CLAUDE_QUESTION_WAIT_MS, type ClaudeModEvent } from "../features/ai/constants.js";
+import { getSessionAgent } from "../features/terminal/statusManager.js";
+import { isTuiChatSurface } from "../features/terminal/conversationModes.js";
 
 const MAX_BODY = 16 * 1024;
+// Up to four questions, each option with a preview.
+const MAX_ASK_BODY = 256 * 1024;
 
 export async function handleClaudeModPost(req: IncomingMessage, res: ServerResponse) {
   let body = "";
@@ -25,4 +31,31 @@ export async function handleClaudeModPost(req: IncomingMessage, res: ServerRespo
   // A TUI the user started in a plain terminal has no chat to follow it.
   globalAiManager.getSession(sid)?.terminal?.onModEvent(event as ClaudeModEvent, csid, data && typeof data === "object" ? data : {});
   jsonOk(res);
+}
+
+// Holds an AskUserQuestion until the chat answers it. An empty body hands the question back to the TUI dialog.
+export async function handleClaudeModAsk(req: IncomingMessage, res: ServerResponse) {
+  let body = "";
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > MAX_ASK_BODY) return jsonErr(res, 413, "Too large");
+  }
+  let msg: { sid?: unknown; id?: unknown; questions?: unknown } | null;
+  try { msg = JSON.parse(body || "{}"); } catch { return jsonErr(res, 400, "Invalid JSON"); }
+  const { sid, id, questions } = msg || {};
+  if (typeof sid !== "string" || typeof id !== "string" || !id || !Array.isArray(questions) || !questions.length) {
+    return jsonErr(res, 400, "Invalid question");
+  }
+  const terminal = globalAiManager.getSession(sid)?.terminal;
+  // In terminal mode no chat card is on screen; the TUI asks itself.
+  if (!terminal || !isTuiChatSurface(getSessionAgent(sid))) return res.end();
+  // Esc in the TUI cancels the mod's request: the card must go with it.
+  res.on("close", () => { if (!res.writableEnded) terminal.answer(id, null); });
+  const answers = await terminal.ask(id, "AskUserQuestion", { questions }, CLAUDE_QUESTION_WAIT_MS);
+  if (res.destroyed) return;
+  if (!answers || typeof answers !== "object" || !Object.keys(answers).length) {
+    handedBackQuestions.add(id);
+    return res.end();
+  }
+  jsonOk(res, { answers });
 }
