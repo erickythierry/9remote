@@ -40,8 +40,6 @@ export type JoinSessionFn = (isRejoin?: boolean) => void;
 export function createJoinSession({
   bus, sessionId, term, fitAddon, writeBatcherRef, doResizeRef, fireJoinRef, refs, setCwd
 }: CreateJoinSessionOptions): JoinSessionFn {
-  let joinTimer: ReturnType<typeof setTimeout> | null = null;
-
   const doJoinSession: JoinSessionFn = (isRejoin = false) => {
     // Reset history mirror — rejoin starts fresh with the tail replay.
     refs.historyMirrorRef.current = [];
@@ -67,9 +65,8 @@ export function createJoinSession({
       termLog("join", `emit gen=${myGen} sid=${String(sessionId).slice(-8)} cols=${cols} rows=${rows}`);
 
       // ponytail: 8s safety ceiling; upgrade path is bus-level ack retry + carrier fallback
-      if (joinTimer) clearTimeout(joinTimer);
-      joinTimer = setTimeout(() => {
-        joinTimer = null;
+      // Per-join timer: a stale ack must not cancel the ceiling of the join that superseded it.
+      const joinTimer = setTimeout(() => {
         if (myGen !== refs.joinGenRef.current) return;
         termLog("join", `ack timeout gen=${myGen} (${JOIN_ACK_TIMEOUT_MS}ms) → clear spinner`);
         refs.joiningRef.current = false;
@@ -86,7 +83,7 @@ export function createJoinSession({
       }, JOIN_ACK_TIMEOUT_MS);
 
       bus.emit("joinSession", joinPayload, (result: any) => {
-        if (joinTimer) { clearTimeout(joinTimer); joinTimer = null; }
+        clearTimeout(joinTimer);
         if (myGen !== refs.joinGenRef.current) { termLog("join", `stale ack gen=${myGen} (current=${refs.joinGenRef.current})`); return; }
         const res = result || {};
         termLog("join", `ack gen=${myGen} sid=${String(sessionId).slice(-8)} success=${!!res.success} total=${res.total} replaySize=${res.replaySize}`);
