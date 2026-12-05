@@ -7,7 +7,8 @@ import { vibrate } from "@/shared/utils/vibration";
 import { agentIconUrl, AGENT_ICON_CLS } from "@/features/terminal/constants/agentCli";
 import { isMac } from "@/features/terminal/constants/shortcuts";
 import { useAgentSessions } from "../hooks/useAgentSessions";
-import { AGENT_HISTORY_MAX_HEIGHT } from "../constants/terminalConfig";
+import { AGENT_HISTORY_MAX_HEIGHT, AGENT_HISTORY_COLLAPSED_KEY } from "../constants/terminalConfig";
+import { usePersistedState } from "@/shared/hooks/usePersistedState";
 import { useTerminalStore } from "@/shared/stores/terminalStore";
 import ConfirmDialog from "@/shared/components/ui/ConfirmDialog";
 import AgentHistoryModal from "@/shared/components/ui/AgentHistoryModal";
@@ -50,7 +51,7 @@ export default function AgentHistoryPanel({
   variant = "section"
 }: AgentHistoryPanelProps) {
   const { t } = useI18n();
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = usePersistedState(AGENT_HISTORY_COLLAPSED_KEY, false);
   const [modalOpen, setModalOpen] = useState(false);
   const [deletingSession, setDeletingSession] = useState<any | null>(null);
   const rawSessions = useAgentSessions(busRef, cwd || "", scope);

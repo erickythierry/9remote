@@ -260,6 +260,7 @@ export const AGENT_CLIS_TTL_MS = 60000;
 export const AGENT_HISTORY_TTL_MS = 30000;
 export const AGENT_HISTORY_ROWS = 40;
 export const AGENT_HISTORY_MAX_HEIGHT = "28%";
+export const AGENT_HISTORY_COLLAPSED_KEY = "terminal.agentHistoryCollapsed";
 export const STARTUP_CMD_DELAY_MS = 400;
 
 // Touch-scroll to TUI SGR mouse wheel mapping for alternate buffer apps.

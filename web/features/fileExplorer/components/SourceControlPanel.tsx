@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useMemo, useRef, type MouseEvent } from "react";
+import { useState, useCallback, useEffect, useMemo, type MouseEvent } from "react";
 import {
   ChevronRight,
   GitBranch,
@@ -16,7 +16,8 @@ import {
 import { useI18n } from "@/shared/i18n";
 import { vibrate } from "@/shared/utils/vibration";
 import { PANEL_HEADER_HEIGHT } from "@/shared/constants/layout";
-import { GIT_REFRESH_EVENT } from "../constants/fileExplorer";
+import { GIT_REFRESH_EVENT, STORAGE_KEYS } from "../constants/fileExplorer";
+import { usePersistedState } from "@/shared/hooks/usePersistedState";
 import { useWorkspaceRepos } from "@/features/terminal/hooks/useWorkspaceRepos";
 import { useWorkspaceChangedCount } from "@/features/terminal/hooks/useWorkspaceChangedCount";
 import { DEFAULT_REPO_BRANCHES } from "@/features/terminal/constants/terminalConfig";
@@ -143,9 +144,8 @@ export default function SourceControlPanel({
   // Selected repository for the "Changes" / ScmPanel below
   const [selectedRepoPath, setSelectedRepoPath] = useState<string | null>(null);
 
-  // Expanded nodes inside the Repositórios tree
-  const [expandedNodes, setExpandedNodes] = useState<Set<string>>(() => new Set());
-  const initializedExpandedRef = useRef(false);
+  // Explicit expand/collapse choices by repo path; untouched parents default to expanded
+  const [expandedRepos, setExpandedRepos] = usePersistedState<Record<string, boolean>>(STORAGE_KEYS.expandedRepos, {});
 
   // Context menu for a repo in the list
   const [repoMenu, setRepoMenu] = useState<{ repo: WorkspaceRepoItem; x: number; y: number } | null>(null);
@@ -161,20 +161,6 @@ export default function SourceControlPanel({
 
   // Build tree
   const repoTree = useMemo(() => buildRepoTree(repos, workspace), [repos, workspace]);
-
-  // Expand parent nodes by default when repos arrive
-  useEffect(() => {
-    if (!initializedExpandedRef.current && repos.length > 0) {
-      initializedExpandedRef.current = true;
-      const parents = new Set<string>();
-      for (const r of repos) {
-        if (repos.some((other) => other.path !== r.path && other.path.startsWith(`${r.path}/`))) {
-          parents.add(r.path);
-        }
-      }
-      setExpandedNodes(parents);
-    }
-  }, [repos]);
 
   // Active repo path: selected or first repo in list or workspace
   const activeRepoPath = useMemo(() => {
@@ -195,14 +181,9 @@ export default function SourceControlPanel({
     onActiveRepoChange?.(activeRepoPath);
   }, [activeRepoPath, onActiveRepoChange]);
 
-  const toggleNode = useCallback((repoPath: string) => {
-    setExpandedNodes((prev) => {
-      const next = new Set(prev);
-      if (next.has(repoPath)) next.delete(repoPath);
-      else next.add(repoPath);
-      return next;
-    });
-  }, []);
+  const toggleNode = useCallback((repoPath: string, wasExpanded: boolean) => {
+    setExpandedRepos((prev) => ({ ...prev, [repoPath]: !wasExpanded }));
+  }, [setExpandedRepos]);
 
   const handleSelectRepo = useCallback((repo: WorkspaceRepoItem) => {
     vibrate(10);
@@ -268,7 +249,7 @@ export default function SourceControlPanel({
   const renderRepoItem = (repo: RepoTreeNode, level = 0): React.ReactNode => {
     const isSelected = activeRepoPath === repo.path;
     const hasChildren = repo.children && repo.children.length > 0;
-    const isExpanded = expandedNodes.has(repo.path);
+    const isExpanded = expandedRepos[repo.path] ?? !!hasChildren;
     const count = countOf(repo);
     const { ahead = 0, behind = 0 } = syncPerRepo?.[repo.path] || {};
     const displayName = repo.parentId
@@ -295,7 +276,7 @@ export default function SourceControlPanel({
               onClick={(e) => {
                 e.stopPropagation();
                 vibrate(10);
-                toggleNode(repo.path);
+                toggleNode(repo.path, isExpanded);
               }}
               className="w-3.5 h-3.5 flex items-center justify-center text-text-muted hover:text-text shrink-0"
             >

@@ -273,7 +273,8 @@ export const STORAGE_KEYS = {
   editorFontSize: "fileExplorer.editorFontSize",
   wordWrap: "fileExplorer.wordWrap",
   expandedFolders: "fileExplorer.expandedFolders",
-  showHidden: "fileExplorer.showHidden"
+  showHidden: "fileExplorer.showHidden",
+  expandedRepos: "fileExplorer.expandedRepos"
 };
 
 export const ACTIVITY_PANELS = {
