@@ -349,6 +349,8 @@ export default {
         gitActions: "Git actions",
         sourceControl: "Controle Do Código-Fonte",
         repositories: "Repositórios",
+        graph: "Grafo",
+        noCommits: "Nenhum commit ainda",
         commitPlaceholderBranch: "Mensagem (Ctrl+Enter para fazer commit em \"{branch}\")",
         switchBranch: "Switch branch",
         branchSearch: "Search branches",

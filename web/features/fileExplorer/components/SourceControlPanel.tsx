@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useMemo, type MouseEvent } from "react";
+import { useState, useCallback, useEffect, useMemo, useRef, type MouseEvent, type PointerEvent } from "react";
 import {
   ChevronRight,
   GitBranch,
@@ -16,12 +16,19 @@ import {
 import { useI18n } from "@/shared/i18n";
 import { vibrate } from "@/shared/utils/vibration";
 import { PANEL_HEADER_HEIGHT } from "@/shared/constants/layout";
-import { GIT_REFRESH_EVENT, STORAGE_KEYS } from "../constants/fileExplorer";
+import {
+  GIT_REFRESH_EVENT,
+  STORAGE_KEYS,
+  SCM_SECTION_MIN_HEIGHT,
+  SCM_REPOS_DEFAULT_HEIGHT,
+  SCM_GRAPH_DEFAULT_HEIGHT
+} from "../constants/fileExplorer";
 import { usePersistedState } from "@/shared/hooks/usePersistedState";
 import { useWorkspaceRepos } from "@/features/terminal/hooks/useWorkspaceRepos";
 import { useWorkspaceChangedCount } from "@/features/terminal/hooks/useWorkspaceChangedCount";
 import { DEFAULT_REPO_BRANCHES } from "@/features/terminal/constants/terminalConfig";
 import ScmPanel from "./ScmPanel";
+import CommitGraph from "./CommitGraph";
 
 export interface WorkspaceRepoItem {
   path: string;
@@ -140,6 +147,30 @@ export default function SourceControlPanel({
   // Sections collapse state
   const [reposExpanded, setReposExpanded] = useState(true);
   const [changesExpanded, setChangesExpanded] = useState(true);
+  const [graphExpanded, setGraphExpanded] = usePersistedState(STORAGE_KEYS.scmGraphExpanded, true);
+  const [reposHeight, setReposHeight] = usePersistedState(STORAGE_KEYS.scmReposHeight, SCM_REPOS_DEFAULT_HEIGHT);
+  const [graphHeight, setGraphHeight] = usePersistedState(STORAGE_KEYS.scmGraphHeight, SCM_GRAPH_DEFAULT_HEIGHT);
+  const sectionsRef = useRef<HTMLDivElement>(null);
+
+  // Drag a splitter: sign=1 grows the section above it, sign=-1 the one below.
+  const startResize = useCallback((e: PointerEvent<HTMLDivElement>, start: number, sign: 1 | -1, set: (h: number) => void) => {
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const startY = e.clientY;
+    const max = Math.max(SCM_SECTION_MIN_HEIGHT, (sectionsRef.current?.clientHeight ?? window.innerHeight) - 3 * SCM_SECTION_MIN_HEIGHT);
+    const onMove = (ev: globalThis.PointerEvent) => {
+      set(Math.round(Math.min(max, Math.max(SCM_SECTION_MIN_HEIGHT, start + sign * (ev.clientY - startY)))));
+    };
+    const onUp = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", onUp);
+      handle.removeEventListener("pointercancel", onUp);
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", onUp);
+    handle.addEventListener("pointercancel", onUp);
+  }, []);
 
   // Selected repository for the "Changes" / ScmPanel below
   const [selectedRepoPath, setSelectedRepoPath] = useState<string | null>(null);
@@ -364,7 +395,7 @@ export default function SourceControlPanel({
     );
   };
 
-  const selectedRepo = repos.find((r) => r.path === activeRepoPath) || {
+  const selectedRepo: WorkspaceRepoItem = repos.find((r) => r.path === activeRepoPath) || {
     path: activeRepoPath,
     name: workspace?.split("/").pop() || "workspace"
   };
@@ -417,7 +448,7 @@ export default function SourceControlPanel({
         </div>
       </div>}
 
-      <div className="flex-1 min-h-0 overflow-y-auto modal-scrollable flex flex-col">
+      <div ref={sectionsRef} className="flex-1 min-h-0 overflow-hidden flex flex-col">
         {/* Section 1: Repositórios */}
         <div className="border-b border-border-subtle flex-shrink-0">
           <button
@@ -443,7 +474,7 @@ export default function SourceControlPanel({
           </button>
 
           {reposExpanded && (
-            <div className="flex flex-col py-0.5">
+            <div style={{ height: reposHeight }} className="flex flex-col py-0.5 overflow-y-auto modal-scrollable">
               {scanning && !repos.length && (
                 <div className="flex items-center gap-2 px-4 py-3 text-xs text-text-muted">
                   <Loader2 size={13} className="animate-spin text-brand-500" />
@@ -471,6 +502,13 @@ export default function SourceControlPanel({
             </div>
           )}
         </div>
+
+        {reposExpanded && (
+          <div
+            onPointerDown={(e) => startResize(e, reposHeight, 1, setReposHeight)}
+            className="h-1.5 -my-0.5 shrink-0 cursor-row-resize touch-none relative z-10 hover:bg-brand-500/40 active:bg-brand-500/60 transition-colors"
+          />
+        )}
 
         {/* Section 2: Alterações (Changes) for Selected Repo */}
         <div className="flex-1 min-h-0 flex flex-col">
@@ -517,6 +555,43 @@ export default function SourceControlPanel({
             >
               {t("workspaces.showHiddenRepos", { count: hiddenRepos.length })}
             </button>
+          )}
+        </div>
+
+        {/* Section 3: commit graph of the selected repo's current branch */}
+        {graphExpanded && (
+          <div
+            onPointerDown={(e) => startResize(e, graphHeight, -1, setGraphHeight)}
+            className="h-1.5 -my-0.5 shrink-0 cursor-row-resize touch-none relative z-10 hover:bg-brand-500/40 active:bg-brand-500/60 transition-colors"
+          />
+        )}
+        <div className="flex flex-col shrink-0 border-t border-border-subtle">
+          <button
+            type="button"
+            onClick={() => {
+              vibrate(10);
+              setGraphExpanded((v) => !v);
+            }}
+            className="w-full flex items-center gap-1.5 px-3 py-1.5 bg-surface-2/40 hover:bg-surface-2 text-left border-b border-border-subtle transition-colors"
+          >
+            <ChevronRight
+              size={12}
+              className={`text-text-muted transition-transform duration-150 ${graphExpanded ? "rotate-90" : ""}`}
+            />
+            <span className="uppercase tracking-wider text-[11px] text-text-muted font-medium">
+              {t("git.graph")}
+            </span>
+            {selectedRepo.branch && (
+              <span className="ml-auto flex items-center gap-1 text-[11px] text-text-muted normal-case truncate max-w-[140px]">
+                <GitBranch size={11} className="shrink-0 opacity-70" />
+                <span className="truncate">{selectedRepo.branch}</span>
+              </span>
+            )}
+          </button>
+          {graphExpanded && activeRepoPath && (
+            <div style={{ height: graphHeight }} className="overflow-auto modal-scrollable">
+              <CommitGraph key={activeRepoPath} repoPath={activeRepoPath} fileBus={fileBus} />
+            </div>
           )}
         </div>
       </div>

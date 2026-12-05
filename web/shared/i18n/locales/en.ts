@@ -589,6 +589,8 @@ export default {
         stageAndCommit: "Stage & Commit",
         gitActions: "Git actions",
         repositories: "Repositories",
+        graph: "Graph",
+        noCommits: "No commits yet",
         commitPlaceholderBranch: "Message (Ctrl+Enter to commit on \"{branch}\")",
         switchBranch: "Switch branch",
         branchSearch: "Search branches",

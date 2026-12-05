@@ -249,6 +249,15 @@ export const GIT_REFRESH_EVENT = "fileExplorer:gitRefresh";
 // costs one git spawn per surface, not one per event.
 export const GIT_STATUS_DEBOUNCE_MS = 300;
 
+// Source control sections: resizable heights in px.
+export const SCM_SECTION_MIN_HEIGHT = 60;
+export const SCM_REPOS_DEFAULT_HEIGHT = 200;
+export const SCM_GRAPH_DEFAULT_HEIGHT = 260;
+export const SCM_GRAPH_LIMIT = 20;
+export const SCM_GRAPH_ROW_HEIGHT = 22;
+export const SCM_GRAPH_LANE_WIDTH = 12;
+export const SCM_GRAPH_COLORS = ["#4fa3ff", "#e0a23b", "#c678dd", "#3fb950", "#f47067", "#39c5cf", "#d2a8ff", "#e3b341"];
+
 // Huge status lists (e.g. unignored build dirs) render in chunks, not all at once.
 export const SCM_RENDER_CHUNK = 200;
 export const SCM_RENDER_STEP = 500;
@@ -274,7 +283,10 @@ export const STORAGE_KEYS = {
   wordWrap: "fileExplorer.wordWrap",
   expandedFolders: "fileExplorer.expandedFolders",
   showHidden: "fileExplorer.showHidden",
-  expandedRepos: "fileExplorer.expandedRepos"
+  expandedRepos: "fileExplorer.expandedRepos",
+  scmReposHeight: "fileExplorer.scmReposHeight",
+  scmGraphHeight: "fileExplorer.scmGraphHeight",
+  scmGraphExpanded: "fileExplorer.scmGraphExpanded"
 };
 
 export const ACTIVITY_PANELS = {

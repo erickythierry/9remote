@@ -2,7 +2,7 @@ import type { ExplorerSocket } from "../fileExplorerSocket.js";
 import fs from "fs";
 import path from "path";
 import { spawn, spawnSync, type SpawnOptions } from "child_process";
-import { BINARY_EXTENSIONS, MAX_FILE_SIZE, DEFAULT_GIT_LOG_LIMIT, GIT_STAT_FAIL_TTL_MS, MAX_GIT_OUTPUT_SIZE, MAX_GIT_DIFF_SIZE, MIME_BY_EXT, MAX_IMAGE_RAW_SIZE } from "../constants.js";
+import { BINARY_EXTENSIONS, MAX_FILE_SIZE, DEFAULT_GIT_LOG_LIMIT, MAX_GIT_LOG_LIMIT, GIT_STAT_FAIL_TTL_MS, MAX_GIT_OUTPUT_SIZE, MAX_GIT_DIFF_SIZE, MIME_BY_EXT, MAX_IMAGE_RAW_SIZE } from "../constants.js";
 import { isSensitivePath } from "../pathGuard.js";
 import { scaleImageBuffer } from "./FileHandler.js";
 import {
@@ -570,12 +570,22 @@ export function setupGitHandlers(socket: ExplorerSocket) {
   socket.on("gitLog", async ({ repoPath, limit }: { repoPath: string; limit?: number }, callback: Cb) => {
     if (!repoPath) return callback({ success: false, error: "repoPath required" });
     try {
-      const n = typeof limit === "number" && limit > 0 ? limit : DEFAULT_GIT_LOG_LIMIT;
-      const r = await runGit(["log", `-n`, String(n), "--pretty=format:%h%x09%s"], repoPath);
+      const n = typeof limit === "number" && limit > 0 ? Math.min(limit, MAX_GIT_LOG_LIMIT) : DEFAULT_GIT_LOG_LIMIT;
+      const r = await runGit(["log", "--topo-order", "-n", String(n), "--pretty=format:%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"], repoPath);
       if (r.code !== 0) return callback({ success: false, error: r.stderr.trim() });
-      const commits = r.stdout.split("\n").filter(Boolean).map((line) => {
-        const [hash, ...rest] = line.split("\t");
-        return { hash, message: rest.join("\t") };
+      // Records end with \x1e because the body can span lines.
+      const commits = r.stdout.split("\x1e").map((rec) => rec.replace(/^\n/, "")).filter(Boolean).map((rec) => {
+        const [hash, parents, author, email, time, refs, message, ...body] = rec.split("\x1f");
+        return {
+          hash,
+          parents: parents ? parents.split(" ") : [],
+          author,
+          email,
+          date: Number(time) * 1000,
+          refs: refs ? refs.split(", ") : [],
+          message,
+          body: body.join("\x1f").trim()
+        };
       });
       callback({ success: true, commits });
     } catch (error) {
