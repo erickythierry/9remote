@@ -30,6 +30,9 @@ export interface WorkspaceHeaderProps {
   onAddWorkspace?: (() => void) | null;
   statusMap?: Record<string, { state?: string } | undefined> | null;
   mobile?: boolean;
+  onDragPointerDown?: (e: React.PointerEvent) => void;
+  onDragPointerMove?: (e: React.PointerEvent) => void;
+  onDragPointerEnd?: (e: React.PointerEvent) => void;
 }
 
 // One workspace folder row: chevron + folder + name (+ off-default branch badge)
@@ -40,7 +43,8 @@ export default function WorkspaceHeader({
   onToggleCollapse, onSelect, onNewTerminal, onDelete, onRename,
   onAddWorkspace = null,
   statusMap = null,
-  mobile = false
+  mobile = false,
+  onDragPointerDown, onDragPointerMove, onDragPointerEnd
 }: WorkspaceHeaderProps) {
   const { t } = useI18n();
   const gitPath = workspaceGitPath(workspace);
@@ -62,7 +66,12 @@ export default function WorkspaceHeader({
   return (
     <div
       onClick={rowClick}
-      className={`group flex items-center justify-between px-2 py-1.5 rounded-[4px] cursor-pointer ${
+      onPointerDown={onDragPointerDown}
+      onPointerMove={onDragPointerMove}
+      onPointerUp={onDragPointerEnd}
+      onPointerCancel={onDragPointerEnd}
+      onPointerLeave={onDragPointerEnd}
+      className={`group flex select-none items-center justify-between px-2 py-1.5 rounded-[4px] cursor-pointer ${
         isActive ? "bg-surface-2 text-text font-medium" : "text-text-muted hover:bg-surface-2 hover:text-text"
       }`}
     >

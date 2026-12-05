@@ -29,6 +29,7 @@ export interface FleetActions {
   deleteSession: (sessionId: string) => void;
   reorderSession: (orderedIds: string[]) => void;
   renameWorkspace: (workspaceId: string, name: string) => void;
+  reorderWorkspace?: (orderedIds: string[]) => void;
   deleteWorkspace: (workspaceId: string) => void;
   renameHost?: (key: string, name: string) => void;
   deleteHost?: (key: string) => void;
@@ -121,6 +122,13 @@ export function makeFleetActions(
     },
     renameWorkspace: (workspaceId, name) => {
       bus()?.emit("renameWorkspace", { workspaceId, name }, () => {});
+    },
+    reorderWorkspace: (orderedIds) => {
+      bus()?.emit("reorderWorkspace", { orderedIds }, () => {});
+      const rank = new Map(orderedIds.map((id, i) => [id, i]));
+      const st = useFleetStore.getState();
+      const cur = st.hosts[host.key]?.workspaces || [];
+      st._patchHost(host.key, { workspaces: [...cur].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)) });
     },
     deleteWorkspace: (workspaceId) => {
       bus()?.emit("deleteWorkspace", { workspaceId }, () => {});

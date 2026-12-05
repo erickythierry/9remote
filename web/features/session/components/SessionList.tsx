@@ -65,6 +65,7 @@ export interface SessionListProps {
   recentWorkspaces?: { path: string }[];
   shells?: any[];
   onReorderSession?: (orderedIds: string[]) => void;
+  onReorderWorkspace?: (orderedIds: string[]) => void;
   onRenameHost?: ((key: string, name: string) => void) | null;
   onDeleteHost?: ((key: string) => void) | null;
   onMainDisconnect?: (() => void) | null;
@@ -83,7 +84,7 @@ export default function SessionList({
   workspaces = [], onRenameWorkspace, onDeleteWorkspace, onAddWorkspace,
   onOpenRemoteHost = null,
   onOpenMobileHost = null,
-  fileBus, homeDir, recentWorkspaces = [], shells = [], onReorderSession,
+  fileBus, homeDir, recentWorkspaces = [], shells = [], onReorderSession, onReorderWorkspace,
   onRenameHost = null, onDeleteHost = null, onMainDisconnect = null, onMainReconnect = null
 }: SessionListProps) {
   const { t } = useI18n();
@@ -264,6 +265,7 @@ export default function SessionList({
                     backgroundSession: (s: any) => setBgTarget(s),
                     reorderSession: onReorderSession,
                     renameWorkspace: onRenameWorkspace || undefined,
+                    reorderWorkspace: onReorderWorkspace,
                     deleteWorkspace: onDeleteWorkspace || undefined,
                     renameHost: onRenameHost || undefined,
                     deleteHost: onDeleteHost || undefined

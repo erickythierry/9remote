@@ -428,6 +428,21 @@ export function setupSessionHandlers(socket: Socket, io: Server, sessions: Map<s
     callback?.({ success: true });
   });
 
+  // The Map's insertion order IS the persisted workspace order; ids not listed keep their relative order at the end.
+  socket.on("reorderWorkspace", ({ orderedIds }: { orderedIds?: string[] }, callback?: Ack) => {
+    if (!Array.isArray(orderedIds)) return callback?.({ success: false, error: "orderedIds required" });
+    const entries = [...workspaces.entries()];
+    const byId = new Map(entries);
+    const listed = orderedIds.filter((id, i) => byId.has(id) && orderedIds.indexOf(id) === i);
+    const rest = entries.filter(([id]) => !listed.includes(id));
+    workspaces.clear();
+    for (const id of listed) workspaces.set(id, byId.get(id)!);
+    for (const [id, workspace] of rest) workspaces.set(id, workspace);
+    persist();
+    broadcastChanged();
+    callback?.({ success: true });
+  });
+
   // TUI agent CLIs detected on PATH (cached) — powers the new-terminal modal
   socket.on("getAgentClis", (_payload: unknown, callback?: Ack) => {
     if (isAck(_payload)) callback = _payload; // bare-emit legacy shape

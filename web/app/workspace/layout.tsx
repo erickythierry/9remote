@@ -255,7 +255,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
       window.removeEventListener("contextmenu", onContextMenu);
     };
   }, []);
-  const { bus, busRef, protocolRef, disconnect, reconnect, connected, connectionMode, carrier, remoteAvailable, mobileAvailable, platform, hostVersion, agentVersion, retryStatus, approvalStatus, admitted, hostOffline, loadSessions, createSession, deleteSession, renameSession, createWorkspace, renameWorkspace, deleteWorkspace, setWorkspaceHiddenRepos, reorderSession } = useAgentBus();
+  const { bus, busRef, protocolRef, disconnect, reconnect, connected, connectionMode, carrier, remoteAvailable, mobileAvailable, platform, hostVersion, agentVersion, retryStatus, approvalStatus, admitted, hostOffline, loadSessions, createSession, deleteSession, renameSession, createWorkspace, renameWorkspace, deleteWorkspace, setWorkspaceHiddenRepos, reorderSession, reorderWorkspace } = useAgentBus();
   // Fleet: one background bus per saved host other than the current one; the
   // mobile home shows the fleet overview until the user enters a host (focus).
   const { loadKeys, saveKey, renameKey, removeKey } = useApiKeyStorage();
@@ -1073,6 +1073,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
             onRenameWorkspace={renameWorkspace}
             onDeleteWorkspace={deleteWorkspace}
             onReorderSession={handleReorderSession}
+            onReorderWorkspace={reorderWorkspace}
             recentWorkspaces={recentWorkspaces}
             shells={shells}
             onRenameHost={handleRenameHost}
@@ -1152,6 +1153,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
             onDeleteWorkspace={deleteWorkspace}
             onRenameWorkspace={renameWorkspace}
             onReorderSession={reorderSession}
+            onReorderWorkspace={reorderWorkspace}
             onAddWorkspace={openFolderPicker}
             onSetHiddenRepos={setWorkspaceHiddenRepos}
             onOpenSettings={openSlideMenu}

@@ -128,6 +128,7 @@ export interface TerminalWorkspaceProps {
   onDeleteWorkspace?: (wsId: string) => void;
   onRenameWorkspace?: (wsId: string, name: string) => void;
   onReorderSession?: (...args: any[]) => void;
+  onReorderWorkspace?: (orderedIds: string[]) => void;
   onSetHiddenRepos?: (wsId: string, repos: string[]) => void;
   atStackBottom?: boolean;
   onAddWorkspace?: (path?: string) => void;
@@ -166,7 +167,7 @@ function TerminalWorkspace({
   paneRegistry, bindSwipeTab, nav,
   onBack, onOpenRemote, onOpenMobile, onOpenRemoteHost = null, onOpenMobileHost = null, onOpenFiles, onLogout,
   onRenameHost, onDeleteHost, onMainDisconnect,
-  onDeleteWorkspace, onRenameWorkspace, onReorderSession, onSetHiddenRepos, atStackBottom = false,
+  onDeleteWorkspace, onRenameWorkspace, onReorderSession, onReorderWorkspace, onSetHiddenRepos, atStackBottom = false,
   onAddWorkspace, onOpenSettings, homeDir, recentWorkspaces,
   rightPanel, editorPanel, mobilePanel, onOpenArtifact, fileBus,
   browserPanel = null,
@@ -673,6 +674,7 @@ function TerminalWorkspace({
               onRenameSession={nav.handleRenameSession}
               onDeleteSession={nav.handleDeleteSession}
               onReorderSession={handleReorderSession}
+              onReorderWorkspace={onReorderWorkspace}
               onDeleteWorkspace={onDeleteWorkspace}
               onAddWorkspace={onAddWorkspace}
               onRenameWorkspace={onRenameWorkspace}

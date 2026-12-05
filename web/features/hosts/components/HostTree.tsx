@@ -126,17 +126,22 @@ export default function HostTree({
     onCommit: (orderedIds: string[]) => actions.reorderSession?.(orderedIds)
   });
 
+  const wsDrag = useDragReorder({
+    axis: "y",
+    onCommit: (orderedIds: string[]) => actions.reorderWorkspace?.(orderedIds)
+  });
+
   const holdRef = useRef<{ timer: any; start: { x: number; y: number } } | null>(null);
   const clearHold = () => {
     if (holdRef.current) { clearTimeout(holdRef.current.timer); holdRef.current = null; }
   };
-  const armHold = (e: React.PointerEvent, id: string, ids: string[]) => {
+  const armHold = (e: React.PointerEvent, id: string, ids: string[], start_: typeof startDrag = startDrag, touchOk = !onRowTouch) => {
     if (ids.length < 2 || !actionable) return;
-    if (e.pointerType === "mouse") { startDrag(e as any, id, ids); return; }
-    if (onRowTouch) return;
+    if (e.pointerType === "mouse") { start_(e as any, id, ids); return; }
+    if (!touchOk) return;
     const start = { x: e.clientX, y: e.clientY };
     const down = e;
-    const timer = setTimeout(() => { clearHold(); vibrate(); startDrag(down as any, id, ids); }, DRAG_HOLD_MS);
+    const timer = setTimeout(() => { clearHold(); vibrate(); start_(down as any, id, ids); }, DRAG_HOLD_MS);
     holdRef.current = { timer, start };
   };
   const moveHold = (e: React.PointerEvent) => {
@@ -145,14 +150,17 @@ export default function HostTree({
     if (Math.abs(e.clientX - h.start.x) > DRAG_MOVE_TOLERANCE_PX || Math.abs(e.clientY - h.start.y) > DRAG_MOVE_TOLERANCE_PX) clearHold();
   };
 
+  const anyDragId = dragId || wsDrag.dragId;
   useEffect(() => {
-    if (!dragId) return;
+    if (!anyDragId) return;
     const stopScroll = (e: TouchEvent) => e.preventDefault();
     window.addEventListener("touchmove", stopScroll, { passive: false });
     return () => window.removeEventListener("touchmove", stopScroll);
-  }, [dragId]);
+  }, [anyDragId]);
 
   const groups = hostTree(host.sessions, host.workspaces);
+  const wsIds = groups.flatMap(({ workspace }) => (workspace ? [workspace.id] : []));
+  const canReorderWs = !!actions.reorderWorkspace;
   const liveIds = useMemo(() => new Set((host.sessions || []).map((s) => s.id)), [host.sessions]);
 
   const createIn = (name: string | null, shellId: string | null, agent: any, yolo: boolean, cwd?: string | null, nameIsAuto?: boolean) => {
@@ -215,8 +223,16 @@ export default function HostTree({
             const wsKey = rawId ?? "ungrouped";
             const isActiveWs = activeWorkspaceId === rawId;
             return (
-              <div key={wsKey} className={`flex flex-col ${mobile ? "" : "mt-1 first:mt-0"}`}>
+              <div
+                key={wsKey}
+                ref={rawId && canReorderWs ? wsDrag.registerEl(rawId) : undefined}
+                className={`flex flex-col ${mobile ? "" : "mt-1 first:mt-0"} ${rawId && wsDrag.dragId === rawId ? "relative z-20 bg-surface-2 shadow-lg ring-1 ring-brand-500 rounded-[4px]" : ""}`}
+                onClickCapture={(e) => { if (wsDrag.consumeClick()) { e.stopPropagation(); e.preventDefault(); } }}
+              >
                 <WorkspaceHeader
+                  onDragPointerDown={rawId && canReorderWs ? (e) => armHold(e, rawId, wsIds, wsDrag.startDrag, true) : undefined}
+                  onDragPointerMove={moveHold}
+                  onDragPointerEnd={clearHold}
                   mobile={mobile}
                   workspace={{ id: rawId, name: (workspace as any)?.name || t("workspaces.ungrouped"), path: (workspace as any)?.path || null, items: sessions }}
                   isActive={isActiveWs}

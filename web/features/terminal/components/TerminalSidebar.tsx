@@ -58,6 +58,7 @@ export interface TerminalSidebarProps {
   onRenameSession?: (id: string, name: string) => void;
   onDeleteSession?: (id: string) => void;
   onReorderSession?: (activeId: string, overId: string) => void;
+  onReorderWorkspace?: (orderedIds: string[]) => void;
   onAddWorkspace?: (name: string) => void;
   onRenameWorkspace?: ((id: string, name: string) => void) | null;
   onOpenSettings?: () => void;
@@ -97,6 +98,7 @@ function TerminalSidebar({
   onRenameSession,
   onDeleteSession,
   onReorderSession,
+  onReorderWorkspace,
   onAddWorkspace,
   onRenameWorkspace = null,
   onOpenSettings,
@@ -343,6 +345,7 @@ function TerminalSidebar({
                 deleteSession: onDeleteSession,
                 reorderSession: onReorderSession as any,
                 renameWorkspace: onRenameWorkspace || undefined,
+                reorderWorkspace: onReorderWorkspace,
                 deleteWorkspace: onDeleteWorkspace,
                 renameHost: onRenameHost || undefined,
                 deleteHost: onDeleteHost || undefined

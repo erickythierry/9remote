@@ -514,6 +514,12 @@ export function useAgentBus() {
     busRef.current?.emit("reorderSession", { orderedIds }, (response: unknown) => { const result = response as WireResult; if (result?.success) refreshLists(); callback?.(result); });
   }, [busRef, refreshLists]);
 
+  const reorderWorkspace = useCallback((orderedIds: string[]) => {
+    const rank = new Map(orderedIds.map((id, i) => [id, i]));
+    setWorkspaces((prev) => [...prev].sort((a, b) => (rank.get(a.id) ?? Infinity) - (rank.get(b.id) ?? Infinity)));
+    busRef.current?.emit("reorderWorkspace", { orderedIds }, (response: unknown) => { if ((response as WireResult)?.success) refreshLists(); });
+  }, [busRef, refreshLists]);
+
   const getShells = useCallback((callback?: (result: unknown) => void) => {
     if (!busRef.current) return;
     busRef.current.emit("getShells", (result: unknown) => callback?.(result));
@@ -569,6 +575,7 @@ export function useAgentBus() {
     deleteWorkspace,
     setWorkspaceHiddenRepos,
     moveSession,
-    reorderSession
+    reorderSession,
+    reorderWorkspace
   };
 }
