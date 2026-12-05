@@ -131,8 +131,8 @@ export const CLAUDE_SHELL_TAIL_LINES = 200;
 // Claude's AskUserQuestion hook waits this long for the chat's answer, then the TUI asks itself.
 export const CLAUDE_QUESTION_WAIT_MS = 10 * 60 * 1000;
 // What the nineremote-bridge mod (host/claudeMod) sends to /api/claude/mod.
-export const CLAUDE_MOD_EVENTS: ReadonlySet<string> = new Set(["turn.start", "turn.complete", "session.load", "stream"]);
-export type ClaudeModEvent = "turn.start" | "turn.complete" | "session.load" | "stream";
+export const CLAUDE_MOD_EVENTS: ReadonlySet<string> = new Set(["turn.start", "turn.complete", "session.load", "stream", "session.state", "session.measure"]);
+export type ClaudeModEvent = "turn.start" | "turn.complete" | "session.load" | "stream" | "session.state" | "session.measure";
 // After the mod reports a turn's end, the transcript's turn_duration has this long to close it first.
 export const CLAUDE_MOD_TURN_GRACE_MS = 3000;
 // The mod's command long-poll is held this long, then answered empty.

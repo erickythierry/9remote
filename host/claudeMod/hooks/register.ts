@@ -89,6 +89,22 @@ export const register: Register = (on) => {
     return await stream.result;
   });
 
+  // Waiting on the person (a question, a dialog, a permission) marks the tab and sends the push.
+  on("session.state", async ($, e, next) => {
+    if (sid) {
+      void $.http.fetch(URL, { method: "POST", body: body(sid, "session.state", await $.session.id(), { status: e.status, waitingFor: e.waitingFor }), timeoutMs: POST_TIMEOUT_MS }).catch(() => undefined);
+    }
+    return next(e);
+  });
+
+  // The context window as the CLI measures it; the transcript has the tokens but not the window.
+  on("session.measure", async ($, e, next) => {
+    if (sid && e.context.window > 0) {
+      void $.http.fetch(URL, { method: "POST", body: body(sid, "session.measure", await $.session.id(), { contextWindow: e.context.window, contextTokens: e.context.tokens }), timeoutMs: POST_TIMEOUT_MS }).catch(() => undefined);
+    }
+    return next(e);
+  });
+
   on("turn.complete", async ($, e, next) => {
     const result = await next(e);
     if (sid && e.agentId === undefined) {

@@ -7,6 +7,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { jsonOk, jsonErr } from "../lib/router.js";
 import { globalAiManager } from "../features/ai/aiManager.js";
 import { handedBackQuestions } from "../features/ai/claudeTerminal.js";
+import { dispatchNotify } from "./notify.js";
 import { CLAUDE_SESSION_ID_RE } from "../features/ai/claudeTranscript.js";
 import { CLAUDE_MOD_EVENTS, CLAUDE_MOD_POLL_MS, CLAUDE_QUESTION_WAIT_MS, type ClaudeModEvent } from "../features/ai/constants.js";
 import { getSessionAgent } from "../features/terminal/statusManager.js";
@@ -29,8 +30,14 @@ export async function handleClaudeModPost(req: IncomingMessage, res: ServerRespo
   if (typeof sid !== "string" || typeof event !== "string" || !CLAUDE_MOD_EVENTS.has(event) || typeof csid !== "string" || !CLAUDE_SESSION_ID_RE.test(csid)) {
     return jsonErr(res, 400, "Invalid event");
   }
+  const fields = data && typeof data === "object" ? data as Record<string, unknown> : {};
+  // The tab status and the push hold in the terminal view too, where no chat card is on screen.
+  if (event === "session.state") {
+    if (fields.status === "waiting") dispatchNotify({ type: "blocked", sessionId: sid, tool: "claude", csid, ev: `mod:${String(fields.waitingFor || "")}` });
+    return jsonOk(res);
+  }
   // A TUI the user started in a plain terminal has no chat to follow it.
-  globalAiManager.getSession(sid)?.terminal?.onModEvent(event as ClaudeModEvent, csid, data && typeof data === "object" ? data : {});
+  globalAiManager.getSession(sid)?.terminal?.onModEvent(event as ClaudeModEvent, csid, fields);
   jsonOk(res);
 }
 

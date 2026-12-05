@@ -458,7 +458,7 @@ export class ClaudeTerminal {
   }
 
   // The mod reports turns as the CLI runs them; the transcript has no record for a turn the user aborted.
-  onModEvent(event: ClaudeModEvent, csid: string, data: { turnId?: string; reason?: string; durationMs?: number; pieces?: StreamPiece[] }) {
+  onModEvent(event: ClaudeModEvent, csid: string, data: { turnId?: string; reason?: string; durationMs?: number; pieces?: StreamPiece[]; contextWindow?: unknown }) {
     const s = this.session;
     if (s.destroyed) return;
     this.modActive = true;
@@ -468,6 +468,11 @@ export class ClaudeTerminal {
     }
     if (csid !== this.followed) return;
     if (event === "stream") return this.applyStream(data.pieces || []);
+    if (event === "session.measure") {
+      // Unrecorded: the transcript's own stats rows are the history; this only adds the window size.
+      if (typeof data.contextWindow === "number" && data.contextWindow > 0) s.emitNormalized("stats", { stats: { contextWindow: data.contextWindow } }, false);
+      return;
+    }
     if (event === "turn.start") {
       this.modTurnId = data.turnId || null;
       this.resetShown();

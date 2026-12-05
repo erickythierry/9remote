@@ -116,7 +116,7 @@ function shouldFollow(sessionId: string, tool: string | null | undefined, conver
   return isFollowableConversation(conversationId);
 }
 
-function dispatchNotify(params: NotifyParams) {
+export function dispatchNotify(params: NotifyParams) {
   const { type, sessionId } = params;
   const tool = attributeTool(sessionId, params.tool);
   const now = Date.now();

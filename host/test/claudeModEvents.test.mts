@@ -37,5 +37,12 @@ assert.equal(session.attachmentOffset, null);
 
 await new Promise((r) => setTimeout(r, CLAUDE_MOD_TURN_GRACE_MS + 200));
 assert.deepEqual(events, ["stopped", "turn_complete"], "the grace fallback closes a turn the tail never closed");
+
+// session.measure adds the context window, unrecorded; a zero window adds nothing.
+const stats: unknown[] = [];
+session.emitNormalized = function (ev: string, data?: unknown, record?: boolean) { if (ev === "stats") stats.push({ data, record }); };
+t.onModEvent("session.measure", B, { contextWindow: 950000 });
+t.onModEvent("session.measure", B, { contextWindow: 0 });
+assert.deepEqual(stats, [{ data: { stats: { contextWindow: 950000 } }, record: false }]);
 console.log("  ✓ claude mod events");
 process.exit(0);
