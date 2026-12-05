@@ -1,0 +1,6 @@
+{
+  "name": "nineremote-bridge",
+  "version": "0.1.0",
+  "description": "Sends the turn and conversation lifecycle of a Claude Code TUI to the 9Remote host, so the chat follows the TUI.",
+  "license": "MIT"
+}

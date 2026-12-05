@@ -14,5 +14,5 @@
     "resolveJsonModule": true
   },
   "include": ["**/*.js", "**/*.mjs", "**/*.ts", "**/*.mts"],
-  "exclude": ["node_modules", "dist", "test", "ui", "extension"]
+  "exclude": ["node_modules", "dist", "test", "ui", "extension", "claudeMod"]
 }

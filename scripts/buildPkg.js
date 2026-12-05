@@ -202,6 +202,18 @@ function copyExtension() {
   console.log(`✅ extension → host/dist/extension/`);
 }
 
+// Ship the Claude Code bridge mod as source: Claude Code compiles it at load. The
+// types folder is what a running Claude Code wrote there, not part of the mod.
+function copyClaudeMod() {
+  const srcDir = path.join(SERVER_DIR, "claudeMod");
+  if (!fs.existsSync(srcDir)) return;
+  fs.cpSync(srcDir, path.join(DIST_DIR, "claudeMod"), {
+    recursive: true,
+    filter: (src) => !src.endsWith(".DS_Store") && !src.includes(`${path.sep}.claude-plugin${path.sep}types`),
+  });
+  console.log(`✅ claudeMod → host/dist/claudeMod/`);
+}
+
 async function build() {
   console.log("🔨 Building npm package...\n");
 
@@ -217,6 +229,7 @@ async function build() {
   copyDesktopBridge();
   copyMobileVendor();
   copyExtension();
+  copyClaudeMod();
 
   // Disabled: obfuscation triggers Defender false positive (Trojan:JS/NpmSteal)
   // console.log("\n🔒 Obfuscating bundles...");

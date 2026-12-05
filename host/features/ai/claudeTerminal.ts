@@ -5,6 +5,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
+import { fileURLToPath } from "node:url";
 import * as daemonClient from "../terminal/ptyDaemonClient.js";
 import { agentById, agentIdFromProcess, isShellProcess } from "../terminal/agentCatalog.js";
 import { getConversation, setConversationId, getLastOutputAt, getStatus, getSessionAgent } from "../terminal/statusManager.js";
@@ -14,7 +15,7 @@ import { UPLOAD_DIR } from "../terminal/constants.js";
 import { claudeConfigDir, claudeStateFile, trustClaudeFolder } from "./claudeProfile.js";
 import { findTranscript, CLAUDE_SESSION_ID_RE, claudeRecordParser, replayClaudeLines, liveTranscript } from "./claudeTranscript.js";
 import { stageAttachment, buildAttachedPrompt, type AttachmentInput } from "./aiAttachment.js";
-import { AI_ENGINES, CLAUDE_QUEUE_CONFIRM_MS, CLAUDE_TERMINAL_POLL_MS, CLAUDE_TERMINAL_BOOT_MS, CLAUDE_TERMINAL_SETTLE_MS, CLAUDE_TERMINAL_ENTER_MS, CLAUDE_QUESTION_WAIT_MS, CLAUDE_SHELL_TAIL_BYTES, CLAUDE_SHELL_TAIL_LINES } from "./constants.js";
+import { AI_ENGINES, CLAUDE_QUEUE_CONFIRM_MS, CLAUDE_TERMINAL_POLL_MS, CLAUDE_TERMINAL_BOOT_MS, CLAUDE_TERMINAL_SETTLE_MS, CLAUDE_TERMINAL_ENTER_MS, CLAUDE_QUESTION_WAIT_MS, CLAUDE_SHELL_TAIL_BYTES, CLAUDE_SHELL_TAIL_LINES, CLAUDE_MOD_TURN_GRACE_MS, type ClaudeModEvent } from "./constants.js";
 import { createLogger } from "../../lib/logger.js";
 import type { AiSession, PromptQueueItem } from "./aiSession.js";
 
@@ -39,6 +40,17 @@ export function optionFlags(model?: string, effort?: string): string {
   return flags.join(" ");
 }
 const ARROW_DOWN = "\x1b[B";
+
+// The bridge mod: host/claudeMod in dev, dist/claudeMod in the package. null when missing or the path cannot be single-quoted.
+let modDir: string | null | undefined;
+function claudeModDir(): string | null {
+  if (modDir !== undefined) return modDir;
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const found = [path.join(here, "..", "..", "claudeMod"), path.join(here, "claudeMod")]
+    .find((dir) => fs.existsSync(path.join(dir, ".claude-plugin", "plugin.json")));
+  modDir = found && !found.includes("'") ? found : null;
+  return modDir;
+}
 
 // Claude Code's folder trust, as its config records it; a trusted ancestor covers the folder too.
 function isTrustedFolder(cwd: string, launcher: string = ""): boolean {
@@ -157,6 +169,9 @@ export class ClaudeTerminal {
   // Last conversation id the hooks reported; only a NEW one moves the chat (a /clear must not snap back).
   followed: string | null = null;
   booting: Promise<void> | null = null;
+  // Set by the first event from the bridge mod: its turn events then back up the transcript's.
+  modActive = false;
+  modTurnId: string | null = null;
   // The permission mode the TUI was launched with; null when the user started it in the terminal.
   launchedMode: string | null = null;
 
@@ -271,7 +286,8 @@ export class ClaudeTerminal {
     const perm = mode === "bypassPermissions"
       ? agent?.yolo
       : (MODE_RE.test(mode) && mode !== "default" ? `--permission-mode ${mode}` : "");
-    return [cmd, fresh ? `--session-id ${s.cliSessionId}` : `--resume ${s.cliSessionId}`, perm, optionFlags(s.model, s.effort)].filter(Boolean).join(" ");
+    const mod = claudeModDir();
+    return [cmd, fresh ? `--session-id ${s.cliSessionId}` : `--resume ${s.cliSessionId}`, perm, optionFlags(s.model, s.effort), mod && `--plugin-dir '${mod}'`].filter(Boolean).join(" ");
   }
 
   async send(prompt: string, attachments: AttachmentInput[] | null, queued: PromptQueueItem | null = null) {
@@ -379,18 +395,52 @@ export class ClaudeTerminal {
     return daemonClient.sendInput(this.session.id, "\x18\x13");
   }
 
+  // /clear or /resume in the TUI moved it to another conversation; the chat follows.
+  follow(csid: string) {
+    if (csid === this.followed) return;
+    const s = this.session;
+    this.followed = csid;
+    s.cliSessionId = csid;
+    s.attachmentOffset = null;
+    this.file = null;
+  }
+
+  // The mod reports turns as the CLI runs them; the transcript has no record for a turn the user aborted.
+  onModEvent(event: ClaudeModEvent, csid: string, data: { turnId?: string; reason?: string; durationMs?: number }) {
+    const s = this.session;
+    if (s.destroyed) return;
+    this.modActive = true;
+    if (event === "session.load") {
+      setConversationId(s.id, AI_ENGINES.CLAUDE, csid, "hook");
+      return this.follow(csid);
+    }
+    if (csid !== this.followed) return;
+    if (event === "turn.start") {
+      this.modTurnId = data.turnId || null;
+      if (s.isTurnRunning) return;
+      s.isTurnRunning = true;
+      s.turnStartedAt = Date.now();
+      return;
+    }
+    if (!s.isTurnRunning || (data.turnId && this.modTurnId && data.turnId !== this.modTurnId)) return;
+    if (data.reason !== "answer") {
+      s.emitNormalized("stopped", {});
+      return;
+    }
+    // turn_duration closes it with the TUI's own record; this only covers one the tail never brings.
+    const turnId = this.modTurnId;
+    setTimeout(() => {
+      if (s.destroyed || !s.isTurnRunning || this.modTurnId !== turnId) return;
+      s.emitNormalized("turn_complete", { stats: {}, ...(data.durationMs && data.durationMs > 0 ? { durationMs: data.durationMs } : null) });
+    }, CLAUDE_MOD_TURN_GRACE_MS);
+  }
+
   tick() {
     const s = this.session;
     if (s.destroyed) return this.dispose();
     if (this.booting) return;
     const live = this.hookConversation();
-    if (live && live !== this.followed) {
-      // /clear or /resume in the TUI moved it to another conversation; the chat follows.
-      this.followed = live;
-      s.cliSessionId = live;
-      s.attachmentOffset = null;
-      this.file = null;
-    }
+    if (live) this.follow(live);
     if (!s.cliSessionId) return;
     if (!this.file) {
       this.file = findTranscript(s.cwd, s.cliSessionId);
@@ -475,6 +525,8 @@ export class ClaudeTerminal {
       this.trackShell(ev);
       // Attachments come in through the session's own turn-end read; a second door would draw them twice.
       if (this.muted || (ev.event === "cli_event" && ev.data?.type === "attachment")) return;
+      // The mod's fallback already closed this turn; a late turn_duration would draw a second turn line.
+      if (this.modActive && ev.event === "turn_complete" && !s.isTurnRunning) return;
       // A prompt typed in the terminal starts a turn the chat did not send; only its transcript proves it,
       // since a hook's working also fires for the CLI's side work after a turn ends.
       if (!s.isTurnRunning && TURN_WORK_EVENTS.has(ev.event)) {

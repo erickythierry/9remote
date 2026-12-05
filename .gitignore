@@ -129,3 +129,6 @@ mise.toml
 APK_ANALYSIS.md
 .claude/skills/*
 .ai-memory.toml
+
+# Types a running Claude Code writes into the bridge mod
+host/claudeMod/.claude-plugin/types/
