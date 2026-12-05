@@ -74,8 +74,10 @@
      composited edge sits ~2.1:1 — visible, still quiet. */
   --chat-bubble-theirs-line: rgba(255, 255, 255, 0.16);
   --chat-bubble-theirs-text: #f5f5f7;
-  --chat-bubble-mine: #e8a84c;
-  --chat-meta-on-mine: #2a1a0c;
+  /* Soft brand tint, not the solid amber: a full-strength fill shouted over the chat. */
+  --chat-bubble-mine: rgba(var(--brand-rgb), 0.15);
+  --chat-bubble-mine-line: rgba(var(--brand-rgb), 0.25);
+  --chat-meta-on-mine: var(--chat-bubble-theirs-text);
 
   /* Dark mode brand — terracotta #E56A4A */
   --brand-rgb: 229, 106, 74;
@@ -161,8 +163,9 @@
   --chat-bubble-theirs: #ffffff;
   --chat-bubble-theirs-line: rgba(60, 60, 67, 0.22);
   --chat-bubble-theirs-text: #201d1a;
-  --chat-bubble-mine: #a4492f;
-  --chat-meta-on-mine: #ffffff;
+  --chat-bubble-mine: rgba(var(--brand-rgb), 0.12);
+  --chat-bubble-mine-line: rgba(var(--brand-rgb), 0.25);
+  --chat-meta-on-mine: var(--chat-bubble-theirs-text);
   --git-added: #587c0c;
   --git-modified: #895503;
   --git-deleted: #ad0707;

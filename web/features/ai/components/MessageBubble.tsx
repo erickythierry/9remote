@@ -217,7 +217,7 @@ export const MessageBubble = memo(function MessageBubble({
                   if (sel && !sel.isCollapsed && sel.containsNode(e.currentTarget, true)) return;
                   openEditor();
                 } : undefined}
-                className={`px-3.5 py-2 rounded-[16px] rounded-tr-[4px] bg-[var(--chat-bubble-mine)] text-[var(--chat-meta-on-mine)] text-sm whitespace-pre-wrap wrap-anywhere shadow-[0_1px_2px_rgba(0,0,0,0.08)] ${
+                className={`px-3.5 py-2 rounded-[16px] rounded-tr-[4px] bg-[var(--chat-bubble-mine)] border border-[var(--chat-bubble-mine-line)] text-[var(--chat-meta-on-mine)] text-sm whitespace-pre-wrap wrap-anywhere shadow-[0_1px_2px_rgba(0,0,0,0.08)] ${
                   canEdit ? "cursor-pointer" : ""
                 }`}
               >
