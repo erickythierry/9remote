@@ -6,12 +6,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { jsonOk, jsonErr } from "../lib/router.js";
 import { globalAiManager } from "../features/ai/aiManager.js";
-import { handedBackQuestions } from "../features/ai/claudeTerminal.js";
 import { dispatchNotify } from "./notify.js";
 import { CLAUDE_SESSION_ID_RE } from "../features/ai/claudeTranscript.js";
 import { CLAUDE_MOD_EVENTS, CLAUDE_MOD_POLL_MS, CLAUDE_QUESTION_WAIT_MS, type ClaudeModEvent } from "../features/ai/constants.js";
-import { getSessionAgent } from "../features/terminal/statusManager.js";
-import { isTuiChatSurface } from "../features/terminal/conversationModes.js";
 
 // A stream batch is 100 ms of text; a long thinking block can still be large.
 const MAX_BODY = 256 * 1024;
@@ -81,7 +78,8 @@ export async function handleClaudeModNext(req: IncomingMessage, res: ServerRespo
   jsonOk(res, cmd);
 }
 
-// Holds an AskUserQuestion until the chat answers it. An empty body hands the question back to the TUI dialog.
+// Holds an AskUserQuestion until the chat answers it, while the TUI shows its own dialog. An empty body
+// leaves the dialog to answer; the mod cancels the request when the dialog answers first.
 export async function handleClaudeModAsk(req: IncomingMessage, res: ServerResponse) {
   let body = "";
   for await (const chunk of req) {
@@ -94,16 +92,13 @@ export async function handleClaudeModAsk(req: IncomingMessage, res: ServerRespon
   if (typeof sid !== "string" || typeof id !== "string" || !id || !Array.isArray(questions) || !questions.length) {
     return jsonErr(res, 400, "Invalid question");
   }
+  // The dialog shows in the TUI as well, so the card goes to the chat in either view.
   const terminal = globalAiManager.getSession(sid)?.terminal;
-  // In terminal mode no chat card is on screen; the TUI asks itself.
-  if (!terminal || !isTuiChatSurface(getSessionAgent(sid))) return res.end();
-  // Esc in the TUI cancels the mod's request: the card must go with it.
+  if (!terminal) return res.end();
+  // An answer in the TUI, or Esc, cancels the mod's request: the card must go with it.
   res.on("close", () => { if (!res.writableEnded) terminal.answer(id, null); });
   const answers = await terminal.ask(id, "AskUserQuestion", { questions }, CLAUDE_QUESTION_WAIT_MS);
   if (res.destroyed) return;
-  if (!answers || typeof answers !== "object" || !Object.keys(answers).length) {
-    handedBackQuestions.add(id);
-    return res.end();
-  }
+  if (!answers || typeof answers !== "object" || !Object.keys(answers).length) return res.end();
   jsonOk(res, { answers });
 }

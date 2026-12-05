@@ -113,13 +113,27 @@ export const register: Register = (on) => {
     return result;
   });
 
-  // The chat answers the question in place of the TUI dialog; an empty reply (no chat, skipped, timed out) opens the dialog.
+  // The question shows in the TUI dialog and in the chat card at once; the first answer wins. An answer in the
+  // TUI cancels the chat's request, so the card goes; an answer in the chat closes the dialog.
   on("tool.call", { tool: "AskUserQuestion" }, async ($, e, next) => {
     if (!sid) return next(e);
-    const res = await $.http.fetch(ASK_URL, { method: "POST", body: JSON.stringify({ sid, id: e.tool_use_id, questions: e.questions }), timeoutMs: ASK_TIMEOUT_MS });
-    const answers = res.ok && res.text ? JSON.parse(res.text).answers : null;
-    if (!answers || typeof answers !== "object" || !Object.keys(answers).length) return next(e);
-    return { result: { questions: e.questions, answers } };
+    const dialog = next(e);
+    const stop = new AbortController();
+    const fromChat = (async () => {
+      const feed = $.http.stream(ASK_URL, { method: "POST", body: JSON.stringify({ sid, id: e.tool_use_id, questions: e.questions }), timeoutMs: ASK_TIMEOUT_MS }, { signal: stop.signal });
+      let text = "";
+      for await (const piece of feed) if ("text" in piece) text += piece.text;
+      const res = await feed.result;
+      const answers = res.ok && text ? JSON.parse(text).answers : null;
+      return answers && typeof answers === "object" && Object.keys(answers).length ? answers as Record<string, string> : null;
+    })().catch(() => null);
+    // A chat that hands the question back (no chat, skipped, timed out) leaves the dialog to answer.
+    const first = await Promise.race([dialog.then(() => null), fromChat.then((answers) => answers || dialog.then(() => null))]);
+    if (!first) {
+      stop.abort();
+      return dialog;
+    }
+    return { result: { questions: e.questions, answers: first } };
   }).catch(($, e, next) => next(e));
 
   on("session.load", async ($, e, next) => {

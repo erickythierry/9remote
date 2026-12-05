@@ -1,12 +1,13 @@
-// The bridge mod holds an AskUserQuestion on /api/claude/mod/ask until the chat answers.
-// An answer goes back as JSON; no chat, a skip or a cancelled request hands it to the TUI dialog.
+// The bridge mod holds an AskUserQuestion on /api/claude/mod/ask while the TUI shows its own dialog.
+// The chat card shows in either view; an answer goes back as JSON, a skip as an empty body, and a
+// cancelled request (answered in the TUI, or Esc) drops the card.
 // Run: node --import tsx host/test/claudeModAsk.test.mts
 import assert from "node:assert/strict";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { handleClaudeModAsk } from "../api/claudeMod.js";
 import { globalAiManager } from "../features/ai/aiManager.js";
-import { ClaudeTerminal, handedBackQuestions } from "../features/ai/claudeTerminal.js";
+import { ClaudeTerminal } from "../features/ai/claudeTerminal.js";
 import { setSessionAgent } from "../features/terminal/statusManager.js";
 
 const SID = "term-ask";
@@ -27,12 +28,13 @@ function ask(id: string, signal?: AbortSignal) {
 }
 const nextTick = () => new Promise((r) => setTimeout(r, 50));
 
-// Terminal mode: no card, the dialog asks.
+// Terminal view: the card still shows, so a question is not missed there.
 setSessionAgent(SID, "claude");
-const res = await ask("q0");
-assert.equal(await res.text(), "", "a terminal-mode session hands the question back");
-
-setSessionAgent(SID, "claude-ui");
+const inTerminal = ask("q0");
+await nextTick();
+assert.equal(emitted.at(-1)?.data.requestId, "q0", "the card shows in the terminal view too");
+assert.equal(terminal.answer("q0", { "Red or blue?": "Red" }), true);
+assert.deepEqual(await (await inTerminal).json(), { answers: { "Red or blue?": "Red" } });
 
 const answered = ask("q1");
 await nextTick();
@@ -43,16 +45,17 @@ assert.deepEqual(await (await answered).json(), { answers: { "Red or blue?": "Bl
 const skipped = ask("q2");
 await nextTick();
 terminal.answer("q2", null);
-assert.equal(await (await skipped).text(), "", "a skip hands the question back");
-assert.equal(handedBackQuestions.has("q2"), true, "the PreToolUse gate will not show it twice");
+assert.equal(await (await skipped).text(), "", "a skip leaves the dialog to answer");
 
+// Answered in the TUI dialog: the mod cancels its request and the card goes.
 const ctrl = new AbortController();
 const cancelled = ask("q3", ctrl.signal).catch(() => null);
 await nextTick();
 ctrl.abort();
 await cancelled;
 await nextTick();
-assert.equal(terminal.answer("q3", { "Red or blue?": "Red" }), false, "Esc in the TUI drops the card");
+assert.equal(emitted.at(-1)?.event, "permission_resolved", "the card is closed");
+assert.equal(terminal.answer("q3", { "Red or blue?": "Red" }), false, "a late chat answer reaches nobody");
 
 server.close();
 console.log("  ✓ claude mod ask");
