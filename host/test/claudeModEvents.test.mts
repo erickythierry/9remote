@@ -4,6 +4,16 @@
 import assert from "node:assert/strict";
 import { ClaudeTerminal } from "../features/ai/claudeTerminal.js";
 import { CLAUDE_MOD_TURN_GRACE_MS } from "../features/ai/constants.js";
+import { modStateType } from "../api/claudeMod.js";
+
+// A dialog the chat opened (the /model notice) is no wait on the person; a real wait is released when it ends.
+assert.equal(modStateType("s", "waiting", "dialog open"), null);
+assert.equal(modStateType("s", "idle", undefined), null, "nothing to release after a dialog");
+assert.equal(modStateType("s", "waiting", "input needed"), "blocked");
+assert.equal(modStateType("s", "busy", undefined), "working", "answered: back to working");
+assert.equal(modStateType("s", "busy", undefined), null, "released once");
+assert.equal(modStateType("s", "waiting", "permission prompt"), "blocked");
+assert.equal(modStateType("s", "idle", undefined), "idle", "aborted while waiting: no Stop hook will clear it");
 
 const A = "2dd79e54-978d-4739-86b8-63980858cd21";
 const B = "6a17911d-5500-411d-99b3-4e19f41c3cc2";

@@ -18,6 +18,20 @@ const MAX_BODY = 256 * 1024;
 // Up to four questions, each option with a preview.
 const MAX_ASK_BODY = 256 * 1024;
 
+// Terminals the mod marked blocked; only those does the mod release, so a settings hook's blocked stays theirs.
+const blockedByMod = new Set<string>();
+
+// The notify type for a session.state change, or null for none. A "dialog open" is any dialog,
+// the chat's own /model included: only a wait the agent raised marks the tab.
+export function modStateType(sid: string, status: unknown, waitingFor: unknown): "blocked" | "working" | "idle" | null {
+  if (status === "waiting" && waitingFor !== "dialog open") {
+    blockedByMod.add(sid);
+    return "blocked";
+  }
+  if (status === "waiting" || !blockedByMod.delete(sid)) return null;
+  return status === "busy" ? "working" : "idle";
+}
+
 export async function handleClaudeModPost(req: IncomingMessage, res: ServerResponse) {
   let body = "";
   for await (const chunk of req) {
@@ -33,7 +47,8 @@ export async function handleClaudeModPost(req: IncomingMessage, res: ServerRespo
   const fields = data && typeof data === "object" ? data as Record<string, unknown> : {};
   // The tab status and the push hold in the terminal view too, where no chat card is on screen.
   if (event === "session.state") {
-    if (fields.status === "waiting") dispatchNotify({ type: "blocked", sessionId: sid, tool: "claude", csid, ev: `mod:${String(fields.waitingFor || "")}` });
+    const type = modStateType(sid, fields.status, fields.waitingFor);
+    if (type) dispatchNotify({ type, sessionId: sid, tool: "claude", csid, ev: `mod:${String(fields.waitingFor || fields.status || "")}` });
     return jsonOk(res);
   }
   // A TUI the user started in a plain terminal has no chat to follow it.
