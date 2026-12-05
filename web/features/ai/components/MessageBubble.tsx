@@ -131,7 +131,7 @@ export const MessageBubble = memo(function MessageBubble({
       return (
         <>
           <div className="flex justify-end my-3">
-            <div className="max-w-[85%] sm:max-w-[75%] w-full">
+            <div className="max-w-[92%] w-full">
               <textarea
                 value={editValue}
                 onChange={(e) => setEditValue(e.target.value)}
@@ -186,7 +186,7 @@ export const MessageBubble = memo(function MessageBubble({
     return (
       <>
         <div className="group/msg flex flex-col items-end my-3 list-rise">
-          <div className="max-w-[92%] @2xl:max-w-[768px] flex flex-col items-end gap-1.5">
+          <div className="max-w-[92%] flex flex-col items-end gap-1.5">
             {/* Files the prompt carried — names only: the bytes stay on the host. The
                 icon is what says an image was sent, since there is no thumbnail. */}
             {attachments.length > 0 && (

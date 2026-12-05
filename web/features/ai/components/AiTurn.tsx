@@ -152,7 +152,7 @@ function ProseRow({ content, isLive, images = [], fileBus = null }: { content: s
     // min-content, so a path with no space to break on wraps instead of widening
     // the column into a scrollbar.
     <div className="flex justify-start mb-3 mt-1">
-      <div className="max-w-[94%] @2xl:max-w-[768px] min-w-0 px-3.5 py-2 rounded-[16px] rounded-tl-[4px] bg-[var(--chat-bubble-theirs)] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-sm leading-relaxed text-[var(--chat-bubble-theirs-text)] wrap-anywhere">
+      <div className="max-w-[94%] min-w-0 px-3.5 py-2 rounded-[16px] rounded-tl-[4px] bg-[var(--chat-bubble-theirs)] shadow-[0_1px_2px_rgba(0,0,0,0.08)] text-sm leading-relaxed text-[var(--chat-bubble-theirs-text)] wrap-anywhere">
         <MarkdownBody content={text} />
         {isLive && <span className="inline-block w-1.5 h-3.5 bg-brand-500 animate-pulse ml-1 align-middle" />}
         {/* Pictures belong inside the bubble: they are part of what the answer points
