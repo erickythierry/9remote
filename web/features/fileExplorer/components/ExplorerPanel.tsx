@@ -57,6 +57,7 @@ interface ExplorerPanelProps {
   onSearchFolder?: (path: string) => void;
   compact?: boolean;
   onlyChanged?: boolean;
+  hiddenRepos?: string[];
   onActions?: ((actions: ExplorerPanelActions | null) => void) | null;
 }
 
@@ -70,6 +71,7 @@ export default function ExplorerPanel({
   onSearchFolder,
   compact = false,
   onlyChanged = false,
+  hiddenRepos,
   onActions
 }: ExplorerPanelProps) {
   const { t } = useI18n();
@@ -127,7 +129,7 @@ export default function ExplorerPanel({
     expandDir,
     collapseAll,
     refreshAll
-  } = useFileTreeState({ workspace, fileBus });
+  } = useFileTreeState({ workspace, fileBus, hiddenRepos });
 
   // Single selected folder is the create target; tree keys are loaded folders only.
   const selectedFolder = useMemo(() => {

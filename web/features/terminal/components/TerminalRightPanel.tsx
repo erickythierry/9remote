@@ -441,6 +441,7 @@ function TerminalRightPanel({
                 onNewTerminal={onNewTerminal}
                 onSearchFolder={handleSearchInFolder}
                 compact
+                hiddenRepos={hiddenRepos}
                 onActions={root.path === activeRoot || roots.length === 1 ? setTreeActions : undefined}
               />
             </RootSection>

@@ -62,9 +62,13 @@ function readShowHidden(): boolean {
 export interface UseFileTreeStateOptions {
   workspace?: string | null;
   fileBus: any;
+  hiddenRepos?: string[];
 }
 
-export function useFileTreeState({ workspace, fileBus }: UseFileTreeStateOptions) {
+export function useFileTreeState({ workspace, fileBus, hiddenRepos }: UseFileTreeStateOptions) {
+  // Callers pass a fresh array each render; the joined key keeps the status reload from looping.
+  const hiddenKey = hiddenRepos?.join("\n") ?? "";
+  const hidden = useMemo(() => (hiddenKey ? hiddenKey.split("\n") : []), [hiddenKey]);
   const [tree, setTree] = useState<Map<string, any[]>>(() => new Map());
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   // Which workspace `expanded` currently describes — see the persist effect below.
@@ -115,9 +119,9 @@ export function useFileTreeState({ workspace, fileBus }: UseFileTreeStateOptions
   const loadGitStatus = useCallback(async () => {
     if (!workspace) return;
     const seq = ++gitSeqRef.current;
-    const { map } = await buildWorkspaceGitStatus(fileBus, workspace);
+    const { map } = await buildWorkspaceGitStatus(fileBus, workspace, hidden);
     if (seq === gitSeqRef.current) setGitStatusMap((prev) => (sameStatusMap(prev, map) ? prev : map));
-  }, [fileBus, workspace]);
+  }, [fileBus, workspace, hidden]);
 
   useEffect(() => {
     if (fileBus && workspace) loadGitStatus();

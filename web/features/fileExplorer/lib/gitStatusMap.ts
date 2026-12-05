@@ -55,8 +55,9 @@ export function buildGitStatusMap(result: GitStatusResult | null | undefined, pr
  * Status map for a workspace that may not be a repo itself — a parent folder holding
  * nested repos, or a subdirectory of a repository.
  * Returns { hasGit, map }: hasGit is true for a repo root OR any nested repo.
+ * `hiddenRepos` (absolute repo paths) are left out, so the tree never marks what the Git tab hides.
  */
-export async function buildWorkspaceGitStatus(fileBus: FileBus, workspace: string): Promise<{ hasGit: boolean; map: Record<string, string> }> {
+export async function buildWorkspaceGitStatus(fileBus: FileBus, workspace: string, hiddenRepos: string[] = []): Promise<{ hasGit: boolean; map: Record<string, string> }> {
   const root = await fileBus.gitStatus(workspace);
   let rootMap: Record<string, string> = {};
   let rootHasGit = false;
@@ -77,7 +78,7 @@ export async function buildWorkspaceGitStatus(fileBus: FileBus, workspace: strin
 
   const scan = await fileBus.gitScanRepos?.(workspace, REPO_SCAN.maxDepth);
   const repos = (scan?.success ? scan.repos : []) || [];
-  const nested = repos.filter((r) => r.path !== workspace && r.relPath);
+  const nested = repos.filter((r) => r.path !== workspace && r.relPath && !hiddenRepos.includes(r.path));
 
   if (!nested.length) {
     return { hasGit: rootHasGit, map: rootMap };
