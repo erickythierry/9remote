@@ -45,7 +45,7 @@
   --lg-rim: rgba(255,255,255,0.14);
   --lg-edge: rgba(255,255,255,0.10);
   --lg-shade: rgba(0,0,0,0.4);
-  --lg-sheen: linear-gradient(180deg, rgba(255,255,255,0.10), rgba(255,255,255,0) 55%);
+  --lg-sheen: none; /* flat surfaces: no light-to-dark sheen */
   --lg-lift-dialog: 0 20px 50px -10px rgba(0,0,0,0.65), 0 2px 8px rgba(0,0,0,0.4);
   --lg-lift-menu: 0 16px 36px -4px rgba(0,0,0,0.55);
   /* Grouped content card (settings sections, menu groups). 9love's inset-grouped
@@ -59,7 +59,7 @@
      and has to stay legible while the terminal scrolls under it. */
   --lg-blur-bar: 26px;
   --lg-tint-bar: rgba(52,52,58,0.62);
-  --lg-sheen-strong: linear-gradient(180deg, rgba(255,255,255,0.16), rgba(255,255,255,0) 62%);
+  --lg-sheen-strong: none; /* flat surfaces: no light-to-dark sheen */
   --lg-lift-bar: 0 10px 28px rgba(0,0,0,0.5), 0 2px 6px rgba(0,0,0,0.4);
   /* Nav accent — 9love's coral pair: deep terracotta on paper, amber on obsidian. */
   --nav-accent: #e8a84c;
@@ -146,7 +146,7 @@
   --lg-rim: rgba(255,255,255,0.90);
   --lg-edge: rgba(20,20,24,0.10);
   --lg-shade: rgba(0,0,0,0.08);
-  --lg-sheen: linear-gradient(135deg, rgba(255,255,255,0.55), rgba(255,255,255,0.08) 30%, rgba(255,255,255,0) 58%);
+  --lg-sheen: none; /* flat surfaces: no light-to-dark sheen */
   --lg-lift-dialog: 0 20px 50px -12px rgba(15,23,42,0.24), 0 2px 8px rgba(15,23,42,0.10);
   --lg-lift-menu: 0 16px 36px -6px rgba(15,23,42,0.20);
   --lg-tint-card: rgba(255,255,255,0.70);
@@ -154,7 +154,7 @@
   --lg-hairline: rgba(60,60,67,0.14);
   --lg-blur-bar: 26px;
   --lg-tint-bar: color-mix(in srgb, #ffffff 64%, transparent);
-  --lg-sheen-strong: linear-gradient(135deg, rgba(255,255,255,0.62), rgba(255,255,255,0.10) 32%, rgba(255,255,255,0) 64%);
+  --lg-sheen-strong: none; /* flat surfaces: no light-to-dark sheen */
   --lg-lift-bar: 0 12px 30px rgba(0,0,0,0.16), 0 3px 8px rgba(0,0,0,0.09);
   --nav-accent: #a4492f;
   --nav-accent-soft: rgba(164,73,47,0.10);
