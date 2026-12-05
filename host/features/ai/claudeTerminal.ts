@@ -15,7 +15,7 @@ import { UPLOAD_DIR } from "../terminal/constants.js";
 import { claudeConfigDir, claudeStateFile, trustClaudeFolder } from "./claudeProfile.js";
 import { findTranscript, CLAUDE_SESSION_ID_RE, claudeRecordParser, replayClaudeLines, liveTranscript } from "./claudeTranscript.js";
 import { stageAttachment, buildAttachedPrompt, type AttachmentInput } from "./aiAttachment.js";
-import { AI_ENGINES, CLAUDE_QUEUE_CONFIRM_MS, CLAUDE_TERMINAL_POLL_MS, CLAUDE_TERMINAL_BOOT_MS, CLAUDE_TERMINAL_SETTLE_MS, CLAUDE_TERMINAL_ENTER_MS, CLAUDE_QUESTION_WAIT_MS, CLAUDE_SHELL_TAIL_BYTES, CLAUDE_SHELL_TAIL_LINES, CLAUDE_MOD_TURN_GRACE_MS, type ClaudeModEvent } from "./constants.js";
+import { AI_ENGINES, CLAUDE_QUEUE_CONFIRM_MS, CLAUDE_TERMINAL_POLL_MS, CLAUDE_TERMINAL_BOOT_MS, CLAUDE_TERMINAL_SETTLE_MS, CLAUDE_TERMINAL_ENTER_MS, CLAUDE_QUESTION_WAIT_MS, CLAUDE_SHELL_TAIL_BYTES, CLAUDE_SHELL_TAIL_LINES, CLAUDE_MOD_TURN_GRACE_MS, CLAUDE_MOD_COMMAND_MS, type ClaudeModEvent } from "./constants.js";
 import { createLogger } from "../../lib/logger.js";
 import type { AiSession, PromptQueueItem } from "./aiSession.js";
 
@@ -70,6 +70,7 @@ const TURN_WORK_EVENTS = new Set(["user_message", "thinking", "delta", "tool_sta
 const OUTPUT_FILE_RE = /Output is being written to:\s*(\S+?\/tasks\/[A-Za-z0-9_-]+\.output)\b/;
 
 type Shell = { id: string; file: string; ack: string; size: number; parentToolUseId?: string };
+export type ModCommand = { id: string; command: string; args: string };
 
 // The last lines of a file, read from its end so a huge log costs one bounded read.
 function readTailText(file: string, size: number): string {
@@ -174,6 +175,10 @@ export class ClaudeTerminal {
   // Set by the first event from the bridge mod: its turn events then back up the transcript's.
   modActive = false;
   modTurnId: string | null = null;
+  // Slash commands waiting for the mod's long-poll, the poll waiting for one, and the commands waiting for their result.
+  modQueue: ModCommand[] = [];
+  modWaiter: ((cmd: ModCommand | null) => void) | null = null;
+  modAcks = new Map<string, (ok: boolean) => void>();
   // The permission mode the TUI was launched with; null when the user started it in the terminal.
   launchedMode: string | null = null;
 
@@ -382,8 +387,9 @@ export class ClaudeTerminal {
     }
     if (!await this.tuiRunning()) return;
     if (this.needsRelaunch(mode)) return this.relaunch();
-    if (model && OPTION_RE.test(model)) await this.type(`/model ${model}`);
-    if (effort && OPTION_RE.test(effort)) {
+    // Typed only when the mod could not run it.
+    if (model && OPTION_RE.test(model) && !await this.modCommand("model", model)) await this.type(`/model ${model}`);
+    if (effort && OPTION_RE.test(effort) && !await this.modCommand("effort", effort)) {
       await this.settle(async () => true);
       await this.type(`/effort ${effort}`);
     }
@@ -435,6 +441,47 @@ export class ClaudeTerminal {
       if (s.destroyed || !s.isTurnRunning || this.modTurnId !== turnId) return;
       s.emitNormalized("turn_complete", { stats: {}, ...(data.durationMs && data.durationMs > 0 ? { durationMs: data.durationMs } : null) });
     }, CLAUDE_MOD_TURN_GRACE_MS);
+  }
+
+  // The mod's long-poll: the next queued command, or null after waitMs. A newer poll ends an older one.
+  nextModCommand(waitMs: number): Promise<ModCommand | null> {
+    this.modActive = true;
+    this.modWaiter?.(null);
+    const queued = this.modQueue.shift();
+    if (queued) return Promise.resolve(queued);
+    return new Promise((resolve) => {
+      const done = (cmd: ModCommand | null) => {
+        clearTimeout(timer);
+        if (this.modWaiter === done) this.modWaiter = null;
+        resolve(cmd);
+      };
+      const timer = setTimeout(() => done(null), waitMs);
+      this.modWaiter = done;
+    });
+  }
+
+  ackModCommand(id: string, ok: boolean) {
+    this.modAcks.get(id)?.(ok);
+  }
+
+  // Runs a slash command through the mod, with no keys typed; false when the mod is not there or did not confirm it.
+  modCommand(command: string, args: string): Promise<boolean> {
+    if (!this.modActive) return Promise.resolve(false);
+    const cmd: ModCommand = { id: randomUUID(), command, args };
+    return new Promise((resolve) => {
+      const finish = (ok: boolean) => {
+        clearTimeout(timer);
+        this.modAcks.delete(cmd.id);
+        resolve(ok);
+      };
+      const timer = setTimeout(() => {
+        this.modQueue = this.modQueue.filter((c) => c.id !== cmd.id);
+        finish(false);
+      }, CLAUDE_MOD_COMMAND_MS);
+      this.modAcks.set(cmd.id, finish);
+      if (this.modWaiter) this.modWaiter(cmd);
+      else this.modQueue.push(cmd);
+    });
   }
 
   tick() {
@@ -623,6 +670,8 @@ export class ClaudeTerminal {
   dispose() {
     // A held hook must not hang its TUI once the chat is gone.
     for (const id of [...this.questions.keys()]) this.answer(id, null);
+    this.modWaiter?.(null);
+    for (const ack of [...this.modAcks.values()]) ack(false);
     if (this.timer) { clearInterval(this.timer); this.timer = null; }
   }
 }

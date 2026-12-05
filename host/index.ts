@@ -45,7 +45,7 @@ import { handleApprove, handleReject, handlePending, handleApproved, handleRemov
 import { handleNotifyPost, handleNotifyGet } from "./api/notify.js";
 import { handleMcpPost } from "./api/mcp.js";
 import { handleQuestionPost } from "./api/question.js";
-import { handleClaudeModPost, handleClaudeModAsk } from "./api/claudeMod.js";
+import { handleClaudeModPost, handleClaudeModAsk, handleClaudeModNext } from "./api/claudeMod.js";
 import { handleSleepInhibitGet, handleSleepInhibitPost } from "./api/sleepInhibit.js";
 import { handleRemoteEnabledGet, handleRemoteEnabledPost } from "./api/remote.js";
 import { handleDesktopUnlockGet, handleDesktopUnlockInstall, handleDesktopUnlockType, handleDesktopUnlockUninstall } from "./api/desktopUnlock.js";
@@ -264,6 +264,7 @@ const ROUTES: Route[] = [
   // Turn and conversation events from the mod loaded in a chat's Claude TUI (api/claudeMod.ts).
   { path: "/api/claude/mod",       method: "POST", handler: handleClaudeModPost },
   { path: "/api/claude/mod/ask",   method: "POST", handler: handleClaudeModAsk },
+  { path: "/api/claude/mod/next",  method: "POST", handler: handleClaudeModNext },
   { path: "/api/browser-use",      method: "POST", handler: handleBrowserUsePost },
   { path: "/api/ui/state",         method: "GET",  handler: handleStateGet },
   { path: "/api/ui/state",         method: "POST", handler: handleStatePost },

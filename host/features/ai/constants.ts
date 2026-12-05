@@ -135,3 +135,7 @@ export const CLAUDE_MOD_EVENTS: ReadonlySet<string> = new Set(["turn.start", "tu
 export type ClaudeModEvent = "turn.start" | "turn.complete" | "session.load";
 // After the mod reports a turn's end, the transcript's turn_duration has this long to close it first.
 export const CLAUDE_MOD_TURN_GRACE_MS = 3000;
+// The mod's command long-poll is held this long, then answered empty.
+export const CLAUDE_MOD_POLL_MS = 20000;
+// A command sent through the mod is typed into the TUI instead when the mod does not confirm it in time.
+export const CLAUDE_MOD_COMMAND_MS = 5000;

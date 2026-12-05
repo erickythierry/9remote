@@ -8,7 +8,7 @@ import { jsonOk, jsonErr } from "../lib/router.js";
 import { globalAiManager } from "../features/ai/aiManager.js";
 import { handedBackQuestions } from "../features/ai/claudeTerminal.js";
 import { CLAUDE_SESSION_ID_RE } from "../features/ai/claudeTranscript.js";
-import { CLAUDE_MOD_EVENTS, CLAUDE_QUESTION_WAIT_MS, type ClaudeModEvent } from "../features/ai/constants.js";
+import { CLAUDE_MOD_EVENTS, CLAUDE_MOD_POLL_MS, CLAUDE_QUESTION_WAIT_MS, type ClaudeModEvent } from "../features/ai/constants.js";
 import { getSessionAgent } from "../features/terminal/statusManager.js";
 import { isTuiChatSurface } from "../features/terminal/conversationModes.js";
 
@@ -31,6 +31,31 @@ export async function handleClaudeModPost(req: IncomingMessage, res: ServerRespo
   // A TUI the user started in a plain terminal has no chat to follow it.
   globalAiManager.getSession(sid)?.terminal?.onModEvent(event as ClaudeModEvent, csid, data && typeof data === "object" ? data : {});
   jsonOk(res);
+}
+
+// The mod's command long-poll: answers a queued slash command, or an empty body after the hold.
+// The request carries the result of the command the last poll handed out.
+export async function handleClaudeModNext(req: IncomingMessage, res: ServerResponse) {
+  let body = "";
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > MAX_BODY) return jsonErr(res, 413, "Too large");
+  }
+  let msg: { sid?: unknown; done?: { id?: unknown; ok?: unknown } | null } | null;
+  try { msg = JSON.parse(body || "{}"); } catch { return jsonErr(res, 400, "Invalid JSON"); }
+  const { sid, done } = msg || {};
+  if (typeof sid !== "string") return jsonErr(res, 400, "Invalid poll");
+  const terminal = globalAiManager.getSession(sid)?.terminal;
+  if (!terminal) return res.end();
+  if (done && typeof done.id === "string") terminal.ackModCommand(done.id, done.ok === true);
+  const cmd = await terminal.nextModCommand(CLAUDE_MOD_POLL_MS);
+  // The mod gave up on this poll: the command waits for the next one.
+  if (res.destroyed) {
+    if (cmd) terminal.modQueue.unshift(cmd);
+    return;
+  }
+  if (!cmd) return res.end();
+  jsonOk(res, cmd);
 }
 
 // Holds an AskUserQuestion until the chat answers it. An empty body hands the question back to the TUI dialog.

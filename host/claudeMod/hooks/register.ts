@@ -6,6 +6,13 @@ const POST_TIMEOUT_MS = 2000;
 const ASK_URL = "http://localhost:2208/api/claude/mod/ask";
 // The longest $.http.fetch allows; the host gives up first (CLAUDE_QUESTION_WAIT_MS).
 const ASK_TIMEOUT_MS = 600000;
+const NEXT_URL = "http://localhost:2208/api/claude/mod/next";
+// Above the host's hold (CLAUDE_MOD_POLL_MS).
+const POLL_TIMEOUT_MS = 30000;
+const POLL_MIN_MS = 1000;
+const POLL_RETRY_MS = 5000;
+// The only commands the host may run here.
+const COMMANDS = new Set(["model", "effort"]);
 
 function body(sid: string, event: string, csid: string, data: unknown) {
   return JSON.stringify({ sid, event, csid, data });
@@ -15,8 +22,31 @@ function body(sid: string, event: string, csid: string, data: unknown) {
 let sid = "";
 
 export const register: Register = (on) => {
+  // A long-poll the host answers with a slash command to run; the next poll carries its result.
   on("session.start", async ($, e, next) => {
     sid = (await $.env.get("NINE_REMOTE_SESSION_ID")) || "";
+    if (!sid) return next(e);
+    let done: { id: string; ok: boolean } | null = null;
+    const poll = async (): Promise<void> => {
+      const startedAt = await $.clock.now();
+      let cmd: { id?: unknown; command?: unknown; args?: unknown } | null = null;
+      try {
+        const res = await $.http.fetch(NEXT_URL, { method: "POST", body: JSON.stringify({ sid, done }), timeoutMs: POLL_TIMEOUT_MS });
+        done = null;
+        cmd = res.ok && res.text ? JSON.parse(res.text) : null;
+      } catch {
+        cmd = null;
+      }
+      if (cmd && typeof cmd.id === "string") {
+        const allowed = typeof cmd.command === "string" && COMMANDS.has(cmd.command);
+        const ok = allowed && await $.command.run({ command: String(cmd.command), args: String(cmd.args ?? "") }).then(() => true, () => false);
+        done = { id: cmd.id, ok };
+      }
+      // An answer that came back at once with nothing (host down, no chat) must not spin the loop.
+      const isQuick = !cmd && (await $.clock.now()) - startedAt < POLL_MIN_MS;
+      $.clock.after(isQuick ? POLL_RETRY_MS : 0, poll);
+    };
+    $.clock.after(0, poll);
     return next(e);
   });
 
