@@ -609,7 +609,7 @@ export default function SourceControlPanel({
               className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-surface-2 text-left"
             >
               <ExternalLink size={12} className="text-text-muted" />
-              <span>{t("files.revealInOS", { defaultValue: "Reveal in OS" })}</span>
+              <span>{t("fileExplorer.revealInOS")}</span>
             </button>
           )}
           {fileBus?.openInTerminal && (
@@ -622,7 +622,7 @@ export default function SourceControlPanel({
               className="w-full px-3 py-1.5 flex items-center gap-2 hover:bg-surface-2 text-left"
             >
               <Terminal size={12} className="text-text-muted" />
-              <span>{t("files.openInTerminal", { defaultValue: "Open in Terminal" })}</span>
+              <span>{t("fileExplorer.openInTerminal")}</span>
             </button>
           )}
         </div>
