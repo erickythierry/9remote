@@ -71,6 +71,23 @@ const OUTPUT_FILE_RE = /Output is being written to:\s*(\S+?\/tasks\/[A-Za-z0-9_-
 
 type Shell = { id: string; file: string; ack: string; size: number; parentToolUseId?: string };
 export type ModCommand = { id: string; command: string; args: string };
+type StreamPiece = { kind?: string; block?: number; text?: string };
+type ShownText = { delta: string; thinking: string };
+
+// The part of `text` that `ahead` (shown first by the other side) does not cover; what is left over is
+// recorded in `behind` for the other side to skip. A text that does not match the record drops it.
+export function takeUnshown(ahead: ShownText, event: keyof ShownText, text: string, behind: ShownText): string {
+  const shown = ahead[event];
+  if (shown && shown.startsWith(text)) {
+    ahead[event] = shown.slice(text.length);
+    return "";
+  }
+  ahead[event] = "";
+  // Past the other side's text: only the new part shows, and the other side must skip it later.
+  const rest = shown && text.startsWith(shown) ? text.slice(shown.length) : text;
+  behind[event] += rest;
+  return rest;
+}
 
 // The last lines of a file, read from its end so a huge log costs one bounded read.
 function readTailText(file: string, size: number): string {
@@ -179,6 +196,9 @@ export class ClaudeTerminal {
   modQueue: ModCommand[] = [];
   modWaiter: ((cmd: ModCommand | null) => void) | null = null;
   modAcks = new Map<string, (ok: boolean) => void>();
+  // Text one side showed that the other has not caught up with yet: the stream ahead of the tail, or the tail ahead.
+  streamed: ShownText = { delta: "", thinking: "" };
+  tailed: ShownText = { delta: "", thinking: "" };
   // The permission mode the TUI was launched with; null when the user started it in the terminal.
   launchedMode: string | null = null;
 
@@ -413,8 +433,32 @@ export class ClaudeTerminal {
     this.file = null;
   }
 
+  resetShown() {
+    this.streamed = { delta: "", thinking: "" };
+    this.tailed = { delta: "", thinking: "" };
+  }
+
+  // Text the transcript has not written yet goes out live; the tail then emits only what was not streamed.
+  applyStream(pieces: StreamPiece[]) {
+    // The tool rows the transcript already holds come first, as they did in the response.
+    if (this.file && this.parse) this.readTail();
+    for (const p of pieces) {
+      const event = p?.kind === "text" ? "delta" : p?.kind === "thinking" ? "thinking" : null;
+      if (!event || typeof p.text !== "string" || !p.text) continue;
+      const text = takeUnshown(this.tailed, event, p.text, this.streamed);
+      if (text) this.session.emitNormalized(event, { text });
+    }
+  }
+
+  // What of a transcript text block the stream did not already show.
+  unstreamed(event: "delta" | "thinking", text: string): string {
+    // Without the mod nothing streams, so nothing is kept to match against.
+    if (!this.modActive) return text;
+    return takeUnshown(this.streamed, event, text, this.tailed);
+  }
+
   // The mod reports turns as the CLI runs them; the transcript has no record for a turn the user aborted.
-  onModEvent(event: ClaudeModEvent, csid: string, data: { turnId?: string; reason?: string; durationMs?: number }) {
+  onModEvent(event: ClaudeModEvent, csid: string, data: { turnId?: string; reason?: string; durationMs?: number; pieces?: StreamPiece[] }) {
     const s = this.session;
     if (s.destroyed) return;
     this.modActive = true;
@@ -423,8 +467,10 @@ export class ClaudeTerminal {
       return this.follow(csid);
     }
     if (csid !== this.followed) return;
+    if (event === "stream") return this.applyStream(data.pieces || []);
     if (event === "turn.start") {
       this.modTurnId = data.turnId || null;
+      this.resetShown();
       if (s.isTurnRunning) return;
       s.isTurnRunning = true;
       s.turnStartedAt = Date.now();
@@ -595,8 +641,14 @@ export class ClaudeTerminal {
         const at = this.echoes.indexOf(textKey);
         if (at !== -1) { this.echoes.splice(0, at + 1); return; }
       }
+      if (ev.event === "delta" || ev.event === "thinking") {
+        const text = this.unstreamed(ev.event, String(ev.data?.text || ""));
+        if (!text) return;
+        return s.emitNormalized(ev.event, { ...ev.data, text });
+      }
       s.emitNormalized(ev.event, ev.data);
     });
+    this.resetShown();
     this.muted = true;
     this.queued = [];
     replayClaudeLines(lines, live, (d) => { this.queueRecord(d); this.parse!(d, false); });

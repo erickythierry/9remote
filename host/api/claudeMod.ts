@@ -12,7 +12,8 @@ import { CLAUDE_MOD_EVENTS, CLAUDE_MOD_POLL_MS, CLAUDE_QUESTION_WAIT_MS, type Cl
 import { getSessionAgent } from "../features/terminal/statusManager.js";
 import { isTuiChatSurface } from "../features/terminal/conversationModes.js";
 
-const MAX_BODY = 16 * 1024;
+// A stream batch is 100 ms of text; a long thinking block can still be large.
+const MAX_BODY = 256 * 1024;
 // Up to four questions, each option with a preview.
 const MAX_ASK_BODY = 256 * 1024;
 

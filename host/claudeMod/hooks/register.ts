@@ -11,6 +11,8 @@ const NEXT_URL = "http://localhost:2208/api/claude/mod/next";
 const POLL_TIMEOUT_MS = 30000;
 const POLL_MIN_MS = 1000;
 const POLL_RETRY_MS = 5000;
+// How often streamed text goes to the host.
+const STREAM_FLUSH_MS = 100;
 // The only commands the host may run here.
 const COMMANDS = new Set(["model", "effort"]);
 
@@ -56,6 +58,35 @@ export const register: Register = (on) => {
       void $.http.fetch(URL, { method: "POST", body: body(sid, "turn.start", await $.session.id(), { turnId: e.turnId }), timeoutMs: POST_TIMEOUT_MS }).catch(() => undefined);
     }
     return next(e);
+  });
+
+  // The response as it streams, so the chat shows text before the transcript has the record.
+  on("turn.step", async function* ($, e, next) {
+    if (!sid || e.agentId !== undefined) return yield* next(e);
+    const csid = await $.session.id();
+    let pieces: { kind: string; block: number; text: string }[] = [];
+    let sentAt = Date.now();
+    // One POST at a time, so the host gets the pieces in order.
+    let sending: Promise<unknown> = Promise.resolve();
+    const flush = () => {
+      if (!pieces.length) return;
+      const data = { turnId: e.turnId, step: e.index, pieces };
+      pieces = [];
+      sentAt = Date.now();
+      sending = sending.then(() => $.http.fetch(URL, { method: "POST", body: body(sid, "stream", csid, data), timeoutMs: POST_TIMEOUT_MS }).catch(() => undefined));
+    };
+    const stream = next(e);
+    for await (const chunk of stream) {
+      if (chunk.kind === "text" || chunk.kind === "thinking") {
+        const last = pieces[pieces.length - 1];
+        if (last && last.kind === chunk.kind && last.block === chunk.index) last.text += chunk.text;
+        else pieces.push({ kind: chunk.kind, block: chunk.index, text: chunk.text });
+        if (Date.now() - sentAt >= STREAM_FLUSH_MS) flush();
+      }
+      yield chunk;
+    }
+    flush();
+    return await stream.result;
   });
 
   on("turn.complete", async ($, e, next) => {
