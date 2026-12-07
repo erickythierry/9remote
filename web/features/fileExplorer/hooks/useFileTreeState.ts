@@ -16,6 +16,18 @@ import { vibrate } from "@/shared/utils/vibration";
 // "Empty workspace" placeholder sticks until the user remounts the panel.
 const ROOT_LOAD_RETRY_MAX_MS = 16000;
 
+type ListingEntry = { path?: string; name?: string; type?: string; size?: number | null; modified?: number };
+
+function sameListing(a: ListingEntry[] | undefined, b: ListingEntry[]): boolean {
+  if (!a || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.path !== y.path || x.name !== y.name || x.type !== y.type || x.size !== y.size || x.modified !== y.modified) return false;
+  }
+  return true;
+}
+
 // Expanded folders are stored per workspace: one shared list meant opening a second
 // workspace overwrote the first one's, so going back always found the tree collapsed.
 function readExpandedStore(): Record<string, any> {
@@ -80,22 +92,27 @@ export function useFileTreeState({ workspace, fileBus, hiddenRepos }: UseFileTre
 
   // Load directory children into cache
   const loadDir = useCallback(
-    async (dirPath: string) => {
-      setLoading((prev) => {
-        const next = new Set(prev);
-        next.add(dirPath);
-        return next;
-      });
+    async (dirPath: string, { silent = false } = {}) => {
+      if (!silent) {
+        setLoading((prev) => {
+          const next = new Set(prev);
+          next.add(dirPath);
+          return next;
+        });
+      }
       const res = await fileBus.getFiles(dirPath, showHidden);
       setLoading((prev) => {
+        if (!prev.has(dirPath)) return prev;
         const next = new Set(prev);
         next.delete(dirPath);
         return next;
       });
       if (res?.success) {
+        const files = res.files || [];
         setTree((prev) => {
+          if (sameListing(prev.get(dirPath), files)) return prev;
           const next = new Map(prev);
-          next.set(dirPath, res.files || []);
+          next.set(dirPath, files);
           return next;
         });
         setTruncatedDirs((prev) => {
@@ -115,11 +132,18 @@ export function useFileTreeState({ workspace, fileBus, hiddenRepos }: UseFileTre
   // Load git status and propagate folder-changed up parents. A workspace that is a
   // parent folder of nested repos gets every repo's status merged in.
   const gitSeqRef = useRef(0);
+  const gitInFlightRef = useRef(0);
   // Sequence-stamped so a slow earlier build (workspace switch, event burst) never overwrites a newer one.
   const loadGitStatus = useCallback(async () => {
     if (!workspace) return;
     const seq = ++gitSeqRef.current;
-    const { map } = await buildWorkspaceGitStatus(fileBus, workspace, hidden);
+    gitInFlightRef.current++;
+    let map: Record<string, string>;
+    try {
+      ({ map } = await buildWorkspaceGitStatus(fileBus, workspace, hidden));
+    } finally {
+      gitInFlightRef.current--;
+    }
     if (seq === gitSeqRef.current) setGitStatusMap((prev) => (sameStatusMap(prev, map) ? prev : map));
   }, [fileBus, workspace, hidden]);
 
@@ -176,7 +200,10 @@ export function useFileTreeState({ workspace, fileBus, hiddenRepos }: UseFileTre
     };
   }, [loadGitStatus]);
 
-  useEffect(() => pollWhileVisible(loadGitStatus, GIT_POLL_MS), [loadGitStatus]);
+  useEffect(
+    () => pollWhileVisible(() => { if (!gitInFlightRef.current) void loadGitStatus(); }, GIT_POLL_MS),
+    [loadGitStatus]
+  );
 
   // Persist expanded. Keyed by the workspace the set was built for, not the current one:
   // on a workspace switch this effect runs before the restore above has replaced the set,
@@ -246,7 +273,7 @@ export function useFileTreeState({ workspace, fileBus, hiddenRepos }: UseFileTre
   // surface (tree badges, SCM list, terminal badge) refetches through its own debounced
   // listener — watcher-driven changes used to update only the tree.
   const reloadDirs = useCallback((dirs: string[]) => {
-    Promise.all(dirs.map((d) => loadDir(d))).catch(() => {});
+    Promise.all(dirs.map((d) => loadDir(d, { silent: true }))).catch(() => {});
     window.dispatchEvent(new Event(GIT_REFRESH_EVENT));
   }, [loadDir]);
 

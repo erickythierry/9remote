@@ -89,17 +89,20 @@ export async function scaleImageBuffer(input: Buffer, filePath: string, maxWidth
   return { buffer: out, width: outW, height: outH, originalWidth, originalHeight };
 }
 
-function searchFilesRecursive(dir: string, query: string, results: { name: string; path: string; type: string; size: number; sizeFormatted: string }[], maxResults = 50) {
+// Same deadline + yield pattern as searchInFilesRecursive so a huge tree cannot freeze the host.
+async function searchFilesRecursive(dir: string, query: string, results: { name: string; path: string; type: string; size: number; sizeFormatted: string }[], scan: { count: number; deadline: number }, maxResults = 50): Promise<void> {
   if (results.length >= maxResults) return;
   try {
     for (const name of fs.readdirSync(dir)) {
       if (results.length >= maxResults) return;
+      if (Date.now() > scan.deadline) return;
+      if (++scan.count % SEARCH_YIELD_EVERY === 0) await new Promise((r) => setImmediate(r));
       if (name.startsWith(".") || isIgnoredDir(name)) continue;
       const fullPath = path.join(dir, name);
       try {
         const stat = fs.statSync(fullPath);
         if (stat.isDirectory()) {
-          searchFilesRecursive(fullPath, query, results, maxResults);
+          await searchFilesRecursive(fullPath, query, results, scan, maxResults);
         } else if (name.toLowerCase().includes(query.toLowerCase())) {
           results.push({ name, path: fullPath, type: isBinaryFile(name) ? "binary" : "file", size: stat.size, sizeFormatted: formatSize(stat.size) });
         }
@@ -294,14 +297,14 @@ export function setupFileHandlers(socket: ExplorerSocket) {
     }
   });
 
-  socket.on("searchFiles", ({ workspace, query }, callback) => {
+  socket.on("searchFiles", async ({ workspace, query }, callback) => {
     try {
       if (!query || query.length < 2) return callback({ success: true, files: [] });
       const resolvedPath = (workspace || os.homedir()).replace(/^~/, os.homedir());
       if (!fs.existsSync(resolvedPath)) return callback({ success: false, error: "Workspace not found" });
 
       const results: { name: string; path: string; type: string; size: number; sizeFormatted: string }[] = [];
-      searchFilesRecursive(resolvedPath, query, results, 50);
+      await searchFilesRecursive(resolvedPath, query, results, { count: 0, deadline: Date.now() + SEARCH_TIME_BUDGET_MS }, 50);
       results.sort((a, b) => {
         const aExact = a.name.toLowerCase() === query.toLowerCase();
         const bExact = b.name.toLowerCase() === query.toLowerCase();

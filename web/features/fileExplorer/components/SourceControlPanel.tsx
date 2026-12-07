@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useMemo, useRef, type MouseEvent, type PointerEvent } from "react";
+import { memo, useState, useCallback, useEffect, useMemo, useRef, type MouseEvent, type PointerEvent } from "react";
 import {
   ChevronRight,
   GitBranch,
@@ -109,6 +109,9 @@ function buildRepoTree(repos: WorkspaceRepoItem[], _workspace: string): RepoTree
   return roots;
 }
 
+// Shared default so the repo filter memo is not invalidated every render.
+const EMPTY_REPOS: string[] = [];
+
 interface SourceControlPanelProps {
   workspace: string;
   fileBus: any;
@@ -122,13 +125,13 @@ interface SourceControlPanelProps {
   repoScan?: UseWorkspaceReposResult;
 }
 
-export default function SourceControlPanel({
+function SourceControlPanel({
   workspace,
   fileBus,
   onOpenFile,
   onActiveRepoChange,
   embedded = false,
-  hiddenRepos = [],
+  hiddenRepos = EMPTY_REPOS,
   onHiddenReposChange,
   repoScan
 }: SourceControlPanelProps) {
@@ -237,7 +240,7 @@ export default function SourceControlPanel({
     vibrate(10);
     refreshRepos();
     if (typeof window !== "undefined") {
-      window.dispatchEvent(new CustomEvent(GIT_REFRESH_EVENT));
+      window.dispatchEvent(new CustomEvent(GIT_REFRESH_EVENT, { detail: { manual: true } }));
     }
   }, [refreshRepos]);
 
@@ -733,3 +736,5 @@ export default function SourceControlPanel({
     </div>
   );
 }
+
+export default memo(SourceControlPanel);

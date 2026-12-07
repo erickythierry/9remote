@@ -7,6 +7,7 @@ import {
 } from "@/shared/components/ui/Icon";
 import { useTerminalStore } from "@/shared/stores/terminalStore";
 import { useFleetStore } from "@/shared/stores/fleetStore";
+import { useShallow } from "zustand/react/shallow";
 import { connForSession, useAllSessionStatus } from "@/shared/transport/hostConn";
 import { useI18n } from "@/shared/i18n";
 import { usePwaInstallStore } from "@/shared/stores/pwaInstallStore";
@@ -25,11 +26,10 @@ import { isHostEnvironment } from "@/shared/utils/localOrigin";
 import { isChatEngine, SWITCHABLE_STATES } from "./TerminalHeader";
 import SessionBackgroundModal from "./SessionBackgroundModal";
 import HostTreeRow from "@/features/hosts/components/HostTreeRow";
-import HostTree from "@/features/hosts/components/HostTree";
+import HostTree, { FleetHostTree } from "@/features/hosts/components/HostTree";
 import AddHostModal from "@/features/hosts/components/AddHostModal";
 import IconMenu from "@/shared/components/ui/IconMenu";
 import { orderedHostsOf, activeWsForHost } from "@/features/hosts/lib/fleetTree";
-import { makeFleetActions } from "@/features/hosts/lib/fleetActions";
 
 // Inside the host environment (Tauri shell, host-served page, or the
 // NEXT_PUBLIC_DEV_AGENT dev flag) the sidebar's brand row becomes the
@@ -71,7 +71,6 @@ export interface TerminalSidebarProps {
   busRef?: any;
   fileBus?: any;
   homeDir?: string;
-  cwdBySession?: Record<string, string>;
   connected?: boolean;
   width?: number;
   onResize?: (width: number) => void;
@@ -111,7 +110,6 @@ function TerminalSidebar({
   busRef = null,
   fileBus,
   homeDir,
-  cwdBySession = {},
   connected = true,
   width = SIDEBAR_WIDTH.default,
   onResize,
@@ -120,7 +118,8 @@ function TerminalSidebar({
 }: TerminalSidebarProps) {
   const { t } = useI18n();
   const agentBySession = useTerminalStore((s) => s.agentBySession || {});
-  const fleetHosts = Object.values(useFleetStore((s) => s.hosts));
+  const cwdBySession = useTerminalStore((s) => s.cwdBySession);
+  const fleetHosts = useFleetStore(useShallow((s) => Object.values(s.hosts)));
   // Same as the session list: the viewed host is a pointer, never a status.
   const currentKey = useFleetStore((s) => s.currentKey);
   const currentHost = fleetHosts.find((h) => h.key === currentKey);
@@ -332,10 +331,10 @@ function TerminalSidebar({
                 label: currentHost?.label || "",
                 workspaces,
                 sessions: mainHostSessions,
-                statusMap: sessionStatus,
-                onDisconnect: onMainDisconnect,
-                onConnect: onMainReconnect
+                statusMap: sessionStatus
               }}
+              onDisconnect={onMainDisconnect}
+              onConnect={onMainReconnect}
               busRef={busRef}
               actions={{
                 selectSession: (sid) => { if (hiddenPaneSessionIds.includes(sid)) unhidePane(sid); onSelectSession?.(sid); },
@@ -369,13 +368,12 @@ function TerminalSidebar({
               treeCls="pl-3.5"
             />
           ) : (
-            <HostTree
-              host={{ ...h, onDisconnect: () => useFleetStore.getState().disconnectHost(h.key) }}
-              actions={{
-                ...makeFleetActions(h, { onSelectSession, onSelectWorkspace }),
-                renameHost: onRenameHost || undefined,
-                deleteHost: onDeleteHost || undefined
-              }}
+            <FleetHostTree
+              host={h}
+              onSelectSession={onSelectSession}
+              onSelectWorkspace={onSelectWorkspace}
+              onRenameHost={onRenameHost}
+              onDeleteHost={onDeleteHost}
               activeSessionId={activeSessionId}
               activeWorkspaceId={activeWsForHost(activeWorkspaceId, h.key)}
               connected={connected}

@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState, useEffect, useCallback, useMemo, type MouseEvent } from "react";
+import { memo, useState, useEffect, useCallback, useMemo, useRef, type MouseEvent } from "react";
 import {
   ChevronDown,
   ChevronRight,
@@ -24,7 +24,7 @@ import {
   GIT_STATUS_COLORS,
   GIT_REFRESH_EVENT,
   GIT_AUTO_REFRESH_EVENTS,
-  GIT_POLL_MS,
+  SCM_POLL_MS,
   GIT_STATUS_DEBOUNCE_MS,
   SCM_RENDER_CHUNK,
   SCM_RENDER_STEP,
@@ -64,6 +64,16 @@ interface ScmFileItem {
   path: string;
   status: string;
   [key: string]: any;
+}
+
+function sameScmFiles(a: ScmFileItem[], b: ScmFileItem[]) {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.path !== y.path || x.status !== y.status || x.file !== y.file || x.added !== y.added || x.deleted !== y.deleted) return false;
+  }
+  return true;
 }
 
 interface ScmFileRowProps {
@@ -168,7 +178,7 @@ export interface ScmPanelProps {
   onBranchChanged?: () => void;
 }
 
-export default function ScmPanel({
+function ScmPanel({
   workspace,
   fileBus,
   onOpenFile,
@@ -203,19 +213,22 @@ export default function ScmPanel({
   // { branch, create, files } while the user decides whether to stash.
   const [stashPrompt, setStashPrompt] = useState<{ branch: string; create: boolean; files: string[] } | null>(null);
 
+  // Count of reloads in flight; the poll skips its tick while any is running.
+  const inFlightRef = useRef(0);
   // silent: background poll, no spinner and no state write when nothing changed.
   const reload = useCallback(
     async ({ silent = false } = {}) => {
       if (!workspace || !fileBus) return;
       if (!silent) setLoading(true);
+      inFlightRef.current++;
       const [statusRes, branchRes] = await Promise.all([
         fileBus.gitStatus?.(workspace),
         fileBus.gitBranch?.(workspace)
-      ]);
+      ]).finally(() => { inFlightRef.current--; });
       if (!silent) setLoading(false);
       if (statusRes?.success) {
         const next: ScmFileItem[] = statusRes.files || [];
-        setFiles((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+        setFiles((prev) => (sameScmFiles(prev, next) ? prev : next));
       }
       if (branchRes?.success) {
         setBranch(branchRes.branch || "");
@@ -231,17 +244,20 @@ export default function ScmPanel({
     return () => clearTimeout(id);
   }, [reload]);
 
-  useEffect(() => pollWhileVisible(() => reload({ silent: true }), GIT_POLL_MS), [reload]);
+  useEffect(
+    () => pollWhileVisible(() => { if (!inFlightRef.current) void reload({ silent: true }); }, SCM_POLL_MS),
+    [reload]
+  );
 
   // Auto-refresh when files saved/created/deleted/renamed elsewhere — debounced so a
   // burst of watcher events costs one status spawn, not one per event.
   useEffect(() => {
     if (typeof window === "undefined") return;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    // The refresh broadcast is a click: show the spinner. File events stay silent.
+    // Only a refresh click (detail.manual) shows the spinner; watcher broadcasts stay silent.
     let silent = true;
     const handler = (ev: Event) => {
-      if (ev.type === GIT_REFRESH_EVENT) silent = false;
+      if ((ev as CustomEvent).detail?.manual) silent = false;
       clearTimeout(timer);
       timer = setTimeout(() => {
         const s = silent;
@@ -587,7 +603,7 @@ export default function ScmPanel({
             title={t("common.refresh")}
             // Broadcast instead of calling reload() directly: the listener above reloads
             // this list and every open diff tab refetches too.
-            onClick={() => { vibrate(); window.dispatchEvent(new Event(GIT_REFRESH_EVENT)); }}
+            onClick={() => { vibrate(); window.dispatchEvent(new CustomEvent(GIT_REFRESH_EVENT, { detail: { manual: true } })); }}
             className="p-1 text-text-muted hover:text-text"
           >
             <RefreshCw size={12} className={loading ? "animate-spin" : ""} />
@@ -783,3 +799,5 @@ export default function ScmPanel({
     </div>
   );
 }
+
+export default memo(ScmPanel);

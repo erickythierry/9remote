@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { parseRepoDiffPath, isImageFile, GIT_AUTO_REFRESH_EVENTS } from "../constants/fileExplorer.js";
+import { parseRepoDiffPath, isImageFile, GIT_AUTO_REFRESH_EVENTS, GIT_STATUS_DEBOUNCE_MS } from "../constants/fileExplorer.js";
 import { useI18n } from "@/shared/i18n";
 import DiffBody from "./DiffBody";
 import ImageDiffView from "./ImageDiffView";
@@ -26,9 +26,10 @@ export default function DiffView({ diffPath, workspace, fileBus, compact = false
   // Only the latest request may write state, so a slow stale reply can't win.
   const reqIdRef = useRef(0);
 
-  const load = useCallback(async () => {
+  // background: event-driven refetch keeps the current diff on screen instead of the loading text.
+  const load = useCallback(async (background = false) => {
     const reqId = ++reqIdRef.current;
-    setLoading(true);
+    if (!background) setLoading(true);
     setError("");
     const r = await fileBus.gitDiff?.(effectiveWorkspace, filePath, status);
     if (reqId !== reqIdRef.current) return;
@@ -40,7 +41,7 @@ export default function DiffView({ diffPath, workspace, fileBus, compact = false
   // Deferred a tick so the loading flag is not set synchronously inside the effect.
   useEffect(() => {
     if (isImage) return;
-    const id = setTimeout(load, 0);
+    const id = setTimeout(() => void load(), 0);
     return () => clearTimeout(id);
   }, [load, isImage]);
 
@@ -48,9 +49,16 @@ export default function DiffView({ diffPath, workspace, fileBus, compact = false
   // events the SCM list refreshes on.
   useEffect(() => {
     if (isImage) return;
-    const handler = () => load();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const handler = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void load(true), GIT_STATUS_DEBOUNCE_MS);
+    };
     GIT_AUTO_REFRESH_EVENTS.forEach((ev) => window.addEventListener(ev, handler));
-    return () => GIT_AUTO_REFRESH_EVENTS.forEach((ev) => window.removeEventListener(ev, handler));
+    return () => {
+      clearTimeout(timer);
+      GIT_AUTO_REFRESH_EVENTS.forEach((ev) => window.removeEventListener(ev, handler));
+    };
   }, [load, isImage]);
 
   if (isImage) {

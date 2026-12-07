@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useState, useEffect, useCallback, useMemo } from "react";
+import { memo, useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useI18n } from "@/shared/i18n";
 import { Copy, Check } from "@/shared/components/ui/Icon";
 import { vibrate } from "@/shared/utils/vibration";
@@ -106,9 +106,16 @@ export default function CommitGraph({ repoPath, fileBus }: CommitGraphProps) {
   const [error, setError] = useState<string | null>(null);
   const [openHash, setOpenHash] = useState<string | null>(null);
 
+  const inFlightRef = useRef(false);
   const reload = useCallback(async () => {
     if (!repoPath || !fileBus?.gitLog) return;
-    const res = await fileBus.gitLog(repoPath, SCM_GRAPH_LIMIT);
+    inFlightRef.current = true;
+    let res: { success?: boolean; error?: string; commits?: GraphCommit[] } | undefined;
+    try {
+      res = await fileBus.gitLog(repoPath, SCM_GRAPH_LIMIT);
+    } finally {
+      inFlightRef.current = false;
+    }
     if (!res?.success) {
       setError(res?.error || "git log failed");
       return;
@@ -124,7 +131,7 @@ export default function CommitGraph({ repoPath, fileBus }: CommitGraphProps) {
     return () => clearTimeout(id);
   }, [reload]);
 
-  useEffect(() => pollWhileVisible(() => void reload(), GIT_POLL_MS), [reload]);
+  useEffect(() => pollWhileVisible(() => { if (!inFlightRef.current) void reload(); }, GIT_POLL_MS), [reload]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { REPO_SCAN } from "../constants/terminalConfig";
 import { requestWithBusRetry } from "../lib/busRetry";
 import { useFileBusStore } from "@/shared/stores/fileBusStore";
@@ -86,5 +86,5 @@ export function useWorkspaceRepos(rootPath?: string | null, propFileBus?: any): 
   const refresh = useCallback(async () => { await scan(true, deep); }, [scan, deep]);
   const scanDeeper = useCallback(() => setDeep(true), []);
 
-  return { repos, refresh, scanning, deep, scanDeeper };
+  return useMemo(() => ({ repos, refresh, scanning, deep, scanDeeper }), [repos, refresh, scanning, deep, scanDeeper]);
 }

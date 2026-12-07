@@ -35,6 +35,10 @@ export const MAX_GIT_OUTPUT_SIZE = 64 * 1024 * 1024;
 // What is actually sent to the client: a diff past this is truncated with a marker,
 // never silently dropped.
 export const MAX_GIT_DIFF_SIZE = 4 * 1024 * 1024;
+// gitBranch/gitLog reuse a result this young when .git/index and HEAD have not moved.
+export const GIT_READ_TTL_MS = 2000;
+// A forced changed-count inside this window reuses the in-flight or last result for that repo.
+export const GIT_FORCE_MIN_INTERVAL_MS = 1000;
 
 // Cap entries returned per directory listing to protect against huge dirs
 // (e.g. node_modules). Beyond this, results are truncated with a flag.

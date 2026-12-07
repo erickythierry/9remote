@@ -242,6 +242,8 @@ export const FILE_WATCH = {
 
 // Git state changes without touching watched dirs (stage, commit, edits in closed folders), so it is also polled.
 export const GIT_POLL_MS = 5000;
+// The SCM list also refreshes on git/file events, so its fallback poll can be slower.
+export const SCM_POLL_MS = 10000;
 
 export const GIT_REFRESH_EVENT = "fileExplorer:gitRefresh";
 

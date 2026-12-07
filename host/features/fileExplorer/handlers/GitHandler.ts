@@ -2,7 +2,7 @@ import type { ExplorerSocket } from "../fileExplorerSocket.js";
 import fs from "fs";
 import path from "path";
 import { spawn, spawnSync, type SpawnOptions } from "child_process";
-import { BINARY_EXTENSIONS, MAX_FILE_SIZE, DEFAULT_GIT_LOG_LIMIT, MAX_GIT_LOG_LIMIT, GIT_STAT_FAIL_TTL_MS, MAX_GIT_OUTPUT_SIZE, MAX_GIT_DIFF_SIZE, MIME_BY_EXT, MAX_IMAGE_RAW_SIZE } from "../constants.js";
+import { BINARY_EXTENSIONS, MAX_FILE_SIZE, DEFAULT_GIT_LOG_LIMIT, MAX_GIT_LOG_LIMIT, GIT_STAT_FAIL_TTL_MS, GIT_READ_TTL_MS, GIT_FORCE_MIN_INTERVAL_MS, MAX_GIT_OUTPUT_SIZE, MAX_GIT_DIFF_SIZE, MIME_BY_EXT, MAX_IMAGE_RAW_SIZE } from "../constants.js";
 import { isSensitivePath } from "../pathGuard.js";
 import { scaleImageBuffer } from "./FileHandler.js";
 import {
@@ -29,9 +29,40 @@ const _countCache = new Map<string, CountEntry>(); // repoPath → { ts, value, 
 // remembered per gitRoot and retried only after the TTL or when .git/index changes.
 const _statFailures = new Map<string, { ts: number; indexMtime: number; warning: string }>();
 
-const indexMtime = (gitRoot: string): number => {
-  try { return fs.statSync(path.join(gitRoot, ".git", "index")).mtimeMs; } catch { return 0; }
+const statMtime = (p: string): number => {
+  try { return fs.statSync(p).mtimeMs; } catch { return 0; }
 };
+const indexMtime = (gitRoot: string): number => statMtime(path.join(gitRoot, ".git", "index"));
+// A commit on the current branch only touches refs and the reflog, hence logs/HEAD.
+const repoStamp = (gitRoot: string): string =>
+  ["index", "HEAD", path.join("logs", "HEAD")].map((f) => statMtime(path.join(gitRoot, ".git", f))).join(":");
+
+// Short-lived read cache for gitBranch/gitLog, keyed `${gitRoot}\0${kind}`. Stores the promise
+// so concurrent polls share one spawn.
+type ReadEntry = { ts: number; stamp: string; value: Promise<Record<string, unknown>> };
+const _readCache = new Map<string, ReadEntry>();
+function readCached(gitRoot: string, kind: string, build: () => Promise<Record<string, unknown>>): Promise<Record<string, unknown>> {
+  const key = `${gitRoot}\0${kind}`;
+  const stamp = repoStamp(gitRoot);
+  const hit = _readCache.get(key);
+  if (hit && hit.stamp === stamp && Date.now() - hit.ts < GIT_READ_TTL_MS) return hit.value;
+  const value = build();
+  _readCache.set(key, { ts: Date.now(), stamp, value });
+  return value;
+}
+
+// Drops every cached read for the repo holding repoPath, so the reply to a write is never stale.
+function invalidateGitCaches(repoPath: string | undefined) {
+  const root = repoPath && findGitRoot(repoPath);
+  if (!root) return;
+  for (const key of _readCache.keys()) {
+    if (key.startsWith(`${root}\0`)) _readCache.delete(key);
+  }
+  for (const key of _countCache.keys()) {
+    if (key === root || key.startsWith(root + path.sep)) _countCache.delete(key);
+  }
+  _statusPending.delete(root);
+}
 
 const GIT_FETCH_TTL_MS = 60000;
 const GIT_FETCH_TIMEOUT_MS = 20000;
@@ -51,6 +82,7 @@ function fetchRepoCached(repoPath: string, force: boolean) {
       await tryRemoteFallback(repoPath, ["fetch", "--quiet", "--no-tags"]);
     }
     _fetchCache.set(repoPath, { ts: Date.now(), pending: null });
+    invalidateGitCaches(repoPath);
   });
   _fetchCache.set(repoPath, { ts: cached?.ts ?? 0, pending });
   return pending;
@@ -63,10 +95,11 @@ async function changedCountCached(repoPath: string | undefined, force: boolean):
   if (!repoPath || !findGitRoot(repoPath)) return { success: false, error: "Not a git repository or git not available" };
   const cached = _countCache.get(repoPath);
   const now = Date.now();
-  if (!force && cached && now - cached.ts < GIT_COUNT_TTL_MS) return cached.value;
   if (cached?.pending) {
     try { return await cached.pending; } catch { return { success: false }; }
   }
+  // A forced call still gets a floor: an agent writing files would otherwise force a spawn every ~300ms.
+  if (cached && now - cached.ts < (force ? GIT_FORCE_MIN_INTERVAL_MS : GIT_COUNT_TTL_MS)) return cached.value;
   const pending: Promise<CountResult> = Promise.all([
     runGit(["status", "--porcelain", "--no-renames", "-uall"], repoPath),
     runGit(["rev-list", "--left-right", "--count", "@{u}...HEAD"], repoPath)
@@ -76,10 +109,11 @@ async function changedCountCached(repoPath: string | undefined, force: boolean):
     const value = r.code === 0
       ? { success: true, count: r.stdout.trim() ? r.stdout.trim().split("\n").length : 0, ahead, behind }
       : { success: false, error: "Not a git repository or git not available" };
-    _countCache.set(repoPath, { ts: Date.now(), value, pending: null });
+    // An invalidate while this ran means a write landed; its result must not be cached.
+    if (_countCache.get(repoPath)?.pending === pending) _countCache.set(repoPath, { ts: Date.now(), value, pending: null });
     return value;
   }).catch((): CountResult => ({ success: false }));
-  _countCache.set(repoPath, { ts: now, value: { success: false }, pending });
+  _countCache.set(repoPath, { ts: 0, value: { success: false }, pending });
   try { return await pending; } catch { return { success: false }; }
 }
 
@@ -195,6 +229,37 @@ export function runGitSync(args: string[], cwd: string): string {
   return r.stdout ?? "";
 }
 
+type GitBufferResult = { code: number | null; stdout: Buffer; stderr: string; error?: Error };
+
+// Async twin of spawnSync's maxBuffer: past the cap the child is killed and the result
+// carries an ENOBUFS error, so a cut-off diff never reads as a smaller one.
+function runGitBuffer(args: string[], cwd: string, maxBuffer = MAX_GIT_OUTPUT_SIZE): Promise<GitBufferResult> {
+  return new Promise((resolve) => {
+    if (!GIT_BIN) return resolve({ code: -1, stdout: Buffer.alloc(0), stderr: "", error: new Error(GIT_BIN_NOT_FOUND) });
+    const child = spawn(GIT_BIN, args, { cwd, windowsHide: true });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    let stderr = "";
+    let error: Error | undefined;
+    child.stdout.on("data", (d: Buffer) => {
+      size += d.length;
+      if (size <= maxBuffer) return void chunks.push(d);
+      error ??= Object.assign(new Error("stdout maxBuffer length exceeded"), { code: "ENOBUFS" });
+      child.kill();
+    });
+    child.stderr.on("data", (d) => { stderr += d.toString(); });
+    child.on("error", (e) => resolve({ code: -1, stdout: Buffer.concat(chunks), stderr, error: e }));
+    child.on("close", (code) => resolve({ code, stdout: Buffer.concat(chunks), stderr, error }));
+  });
+}
+
+// Same contract as runGitSync: stdout whatever the exit code, throws on spawn failure or ENOBUFS.
+async function runGitOutput(args: string[], cwd: string): Promise<string> {
+  const r = await runGitBuffer(args, cwd);
+  if (r.error) throw r.error;
+  return r.stdout.toString("utf-8");
+}
+
 function isBinaryFile(filename: string) {
   return BINARY_EXTENSIONS.includes(path.extname(filename).toLowerCase());
 }
@@ -222,7 +287,9 @@ const _statusPending = new Map<string, Promise<Record<string, unknown>>>();
 function gitStatusCached(gitRoot: string): Promise<Record<string, unknown>> {
   const pending = _statusPending.get(gitRoot);
   if (pending) return pending;
-  const run = buildGitStatus(gitRoot).finally(() => _statusPending.delete(gitRoot));
+  const run = buildGitStatus(gitRoot).finally(() => {
+    if (_statusPending.get(gitRoot) === run) _statusPending.delete(gitRoot);
+  });
   _statusPending.set(gitRoot, run);
   return run;
 }
@@ -298,6 +365,43 @@ async function buildGitStatus(gitRoot: string): Promise<Record<string, unknown>>
   return { success: true, files, gitRoot, warning };
 }
 
+async function buildGitBranch(repoPath: string): Promise<Record<string, unknown>> {
+  const r = await runGit(["branch", "--show-current"], repoPath);
+  if (r.code !== 0) return { success: false };
+  const result: { success: boolean; branch: string; ahead?: number | null; behind?: number | null } = { success: true, branch: r.stdout.trim() };
+  // ahead/behind upstream @{u}; absent upstream → null (still success).
+  const ab = await runGit(["rev-list", "--left-right", "--count", "@{u}...HEAD"], repoPath);
+  if (ab.code === 0) {
+    const [behind, ahead] = ab.stdout.trim().split(/\s+/).map((n) => parseInt(n, 10));
+    result.ahead = Number.isFinite(ahead) ? ahead : null;
+    result.behind = Number.isFinite(behind) ? behind : null;
+  } else {
+    result.ahead = null;
+    result.behind = null;
+  }
+  return result;
+}
+
+async function buildGitLog(repoPath: string, n: number): Promise<Record<string, unknown>> {
+  const r = await runGit(["log", "--topo-order", "-n", String(n), "--pretty=format:%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"], repoPath);
+  if (r.code !== 0) return { success: false, error: r.stderr.trim() };
+  // Records end with \x1e because the body can span lines.
+  const commits = r.stdout.split("\x1e").map((rec) => rec.replace(/^\n/, "")).filter(Boolean).map((rec) => {
+    const [hash, parents, author, email, time, refs, message, ...body] = rec.split("\x1f");
+    return {
+      hash,
+      parents: parents ? parents.split(" ") : [],
+      author,
+      email,
+      date: Number(time) * 1000,
+      refs: refs ? refs.split(", ") : [],
+      message,
+      body: body.join("\x1f").trim()
+    };
+  });
+  return { success: true, commits };
+}
+
 export function setupGitHandlers(socket: ExplorerSocket) {
   socket.on("gitStatus", async ({ repoPath }: { repoPath: string }, callback: Cb) => {
     if (!repoPath) return callback({ success: false, error: "repoPath required" });
@@ -320,7 +424,7 @@ export function setupGitHandlers(socket: ExplorerSocket) {
     if (!rootPath) return callback({ success: false, error: "rootPath required" });
     if (isSensitivePath(rootPath)) return callback({ success: false, error: "Access denied" });
     try {
-      const found = [...scanReposCached(rootPath, maxDepth ? { maxDepth } : {})];
+      const found = [...await scanReposCached(rootPath, maxDepth ? { maxDepth } : {})];
       // A root that sits INSIDE a repo (subdirectory workspace, a pane's deep cwd) has
       // no repo at or below it; count the containing repo so the aggregate is not 0.
       const containing = findGitRoot(rootPath);
@@ -345,11 +449,11 @@ export function setupGitHandlers(socket: ExplorerSocket) {
     }
   });
 
-  socket.on("gitFileStatus", ({ repoPath, filePath }: { repoPath: string; filePath: string }, callback: Cb) => {
+  socket.on("gitFileStatus", async ({ repoPath, filePath }: { repoPath: string; filePath: string }, callback: Cb) => {
     if (!repoPath || !findGitRoot(repoPath)) return callback({ success: true, status: null });
     try {
       const relativePath = path.relative(repoPath, filePath);
-      const result = runGitSync(["status", "--porcelain", "--", relativePath], repoPath);
+      const result = await runGitOutput(["status", "--porcelain", "--", relativePath], repoPath);
 
       const line = result.trim();
       if (!line) return callback({ success: true, status: null });
@@ -372,7 +476,7 @@ export function setupGitHandlers(socket: ExplorerSocket) {
     }
   });
 
-  socket.on("gitDiff", ({ repoPath, file: rawFile, status }: { repoPath: string; file?: string; status?: string }, callback: Cb) => {
+  socket.on("gitDiff", async ({ repoPath, file: rawFile, status }: { repoPath: string; file?: string; status?: string }, callback: Cb) => {
     if (!repoPath || !findGitRoot(repoPath)) return callback({ success: false, error: "Not a git repository" });
     try {
       let diff = "";
@@ -389,11 +493,11 @@ export function setupGitHandlers(socket: ExplorerSocket) {
           diff = `diff --git a/${file} b/${file}\nnew file mode 100644\n--- /dev/null\n+++ b/${file}\n@@ -0,0 +1,${lines.length} @@\n${lines.map(l => `+${l}`).join("\n")}`;
         }
       } else if (file) {
-        diff = runGitSync(["diff", "HEAD", "--", file], repoPath);
+        diff = await runGitOutput(["diff", "HEAD", "--", file], repoPath);
       } else {
-        diff = runGitSync(["diff", "HEAD"], repoPath);
+        diff = await runGitOutput(["diff", "HEAD"], repoPath);
 
-        const statusResult = runGitSync(["status", "--porcelain", "--no-renames", "-uall"], repoPath);
+        const statusResult = await runGitOutput(["status", "--porcelain", "--no-renames", "-uall"], repoPath);
         const untrackedFiles = statusResult.trim().split("\n")
           .filter(line => line.startsWith("??"))
           .map(line => line.substring(3));
@@ -429,14 +533,11 @@ export function setupGitHandlers(socket: ExplorerSocket) {
       if (isSensitivePath(fullPath)) return callback({ success: false, error: "Access denied" });
 
       if (!GIT_BIN) throw new Error(GIT_BIN_NOT_FOUND);
-      const r = spawnSync(GIT_BIN, ["show", `${ref}:${file}`], {
-        cwd: repoPath,
-        maxBuffer: MAX_IMAGE_RAW_SIZE,
-        windowsHide: true
-      });
+      const r = await runGitBuffer(["show", `${ref}:${file}`], repoPath, MAX_IMAGE_RAW_SIZE);
 
-      if (r.status !== 0 || !r.stdout || r.stdout.length === 0) {
-        return callback({ success: false, error: r.stderr?.toString() || "File not found in git ref" });
+      if (r.error) return callback({ success: false, error: errMsg(r.error) });
+      if (r.code !== 0 || r.stdout.length === 0) {
+        return callback({ success: false, error: r.stderr || "File not found in git ref" });
       }
 
       const buffer = r.stdout;
@@ -472,22 +573,10 @@ export function setupGitHandlers(socket: ExplorerSocket) {
   });
 
   socket.on("gitBranch", async ({ repoPath }: { repoPath: string }, callback: Cb) => {
-    if (!repoPath || !findGitRoot(repoPath)) return callback({ success: false });
+    const gitRoot = repoPath && findGitRoot(repoPath);
+    if (!gitRoot) return callback({ success: false });
     try {
-      const r = await runGit(["branch", "--show-current"], repoPath);
-      if (r.code !== 0) return callback({ success: false });
-      const result: { success: boolean; branch: string; ahead?: number | null; behind?: number | null } = { success: true, branch: r.stdout.trim() };
-      // ahead/behind upstream @{u}; absent upstream → null (still success).
-      const ab = await runGit(["rev-list", "--left-right", "--count", "@{u}...HEAD"], repoPath);
-      if (ab.code === 0) {
-        const [behind, ahead] = ab.stdout.trim().split(/\s+/).map((n) => parseInt(n, 10));
-        result.ahead = Number.isFinite(ahead) ? ahead : null;
-        result.behind = Number.isFinite(behind) ? behind : null;
-      } else {
-        result.ahead = null;
-        result.behind = null;
-      }
-      callback(result);
+      callback(await readCached(gitRoot, "branch", () => buildGitBranch(repoPath)));
     } catch (error) {
       callback({ success: false, error: errMsg(error) });
     }
@@ -498,6 +587,7 @@ export function setupGitHandlers(socket: ExplorerSocket) {
     try {
       const list = Array.isArray(files) && files.length ? files : ["."];
       const r = await runGit(["add", "--", ...list], repoPath);
+      invalidateGitCaches(repoPath);
       if (r.code !== 0) return callback({ success: false, error: r.stderr.trim() });
       callback({ success: true });
     } catch (error) {
@@ -510,6 +600,7 @@ export function setupGitHandlers(socket: ExplorerSocket) {
     try {
       const list = Array.isArray(files) && files.length ? files : ["."];
       const r = await runGit(["reset", "HEAD", "--", ...list], repoPath);
+      invalidateGitCaches(repoPath);
       callback({ success: r.code === 0, error: r.code === 0 ? undefined : r.stderr.trim() });
     } catch (error) {
       callback({ success: false, error: errMsg(error) });
@@ -521,6 +612,7 @@ export function setupGitHandlers(socket: ExplorerSocket) {
     try {
       if (!message) return callback({ success: false, error: "Empty message" });
       const r = await runGit(["commit", "-m", message], repoPath);
+      invalidateGitCaches(repoPath);
       const output = (r.stdout + r.stderr).trim();
       if (r.code !== 0) return callback({ success: false, output, error: r.stderr.trim() });
       callback({ success: true, output });
@@ -541,6 +633,7 @@ export function setupGitHandlers(socket: ExplorerSocket) {
           output = fallback.output;
         }
       }
+      invalidateGitCaches(repoPath);
       if (r.code !== 0) return callback({ success: false, output, error: r.stderr.trim() });
       callback({ success: true, output });
     } catch (error) {
@@ -560,6 +653,7 @@ export function setupGitHandlers(socket: ExplorerSocket) {
           output = fallback.output;
         }
       }
+      invalidateGitCaches(repoPath);
       if (r.code !== 0) return callback({ success: false, output, error: r.stderr.trim() });
       callback({ success: true, output });
     } catch (error) {
@@ -571,29 +665,14 @@ export function setupGitHandlers(socket: ExplorerSocket) {
     if (!repoPath) return callback({ success: false, error: "repoPath required" });
     try {
       const n = typeof limit === "number" && limit > 0 ? Math.min(limit, MAX_GIT_LOG_LIMIT) : DEFAULT_GIT_LOG_LIMIT;
-      const r = await runGit(["log", "--topo-order", "-n", String(n), "--pretty=format:%H%x1f%P%x1f%an%x1f%ae%x1f%at%x1f%D%x1f%s%x1f%b%x1e"], repoPath);
-      if (r.code !== 0) return callback({ success: false, error: r.stderr.trim() });
-      // Records end with \x1e because the body can span lines.
-      const commits = r.stdout.split("\x1e").map((rec) => rec.replace(/^\n/, "")).filter(Boolean).map((rec) => {
-        const [hash, parents, author, email, time, refs, message, ...body] = rec.split("\x1f");
-        return {
-          hash,
-          parents: parents ? parents.split(" ") : [],
-          author,
-          email,
-          date: Number(time) * 1000,
-          refs: refs ? refs.split(", ") : [],
-          message,
-          body: body.join("\x1f").trim()
-        };
-      });
-      callback({ success: true, commits });
+      const gitRoot = findGitRoot(repoPath);
+      callback(await (gitRoot ? readCached(gitRoot, `log:${n}`, () => buildGitLog(repoPath, n)) : buildGitLog(repoPath, n)));
     } catch (error) {
       callback({ success: false, error: errMsg(error) });
     }
   });
 
-  socket.on("gitDiscard", ({ repoPath, file, status }: { repoPath: string; file?: string; status?: string }, callback: Cb) => {
+  socket.on("gitDiscard", async ({ repoPath, file, status }: { repoPath: string; file?: string; status?: string }, callback: Cb) => {
     if (!repoPath) return callback({ success: false, error: "repoPath required" });
     try {
       if (!file) return callback({ success: false, error: "No file specified" });
@@ -607,11 +686,12 @@ export function setupGitHandlers(socket: ExplorerSocket) {
           stat.isDirectory() ? fs.rmSync(filePath, { recursive: true }) : fs.unlinkSync(filePath);
         }
       } else if (status === "A") {
-        runGitSync(["reset", "HEAD", "--", file], repoPath);
+        await runGitOutput(["reset", "HEAD", "--", file], repoPath);
         if (fs.existsSync(filePath) && !isSensitivePath(filePath)) fs.unlinkSync(filePath);
       } else {
-        runGitSync(["checkout", "HEAD", "--", file], repoPath);
+        await runGitOutput(["checkout", "HEAD", "--", file], repoPath);
       }
+      invalidateGitCaches(repoPath);
 
       callback({ success: true });
     } catch (error) {
@@ -627,7 +707,7 @@ export function setupGitHandlers(socket: ExplorerSocket) {
     if (!rootPath) return callback({ success: false, error: "rootPath required" });
     if (isSensitivePath(rootPath)) return callback({ success: false, error: "Access denied" });
     try {
-      const found = scanReposCached(rootPath, maxDepth ? { maxDepth } : {});
+      const found = await scanReposCached(rootPath, maxDepth ? { maxDepth } : {});
       // Branch + change count per repo, in parallel — a monorepo can hold a dozen.
       const repos = await Promise.all(found.map(async (repo) => {
         const [branchRes, countRes] = await Promise.all([
@@ -779,6 +859,7 @@ export function setupGitHandlers(socket: ExplorerSocket) {
     if (!branch) return callback({ success: false, error: "branch required" });
     try {
       const r = await runGit(create ? ["checkout", "-b", branch] : ["checkout", branch], repoPath);
+      invalidateGitCaches(repoPath);
       if (r.code !== 0) return callback({ success: false, error: r.stderr.trim() || r.stdout.trim() });
       callback({ success: true, branch });
     } catch (error) {
@@ -789,7 +870,9 @@ export function setupGitHandlers(socket: ExplorerSocket) {
   socket.on("gitBranchSwitch", async ({ repoPath, branch, create, stash }: { repoPath?: string; branch?: unknown; create?: boolean; stash?: boolean }, callback: Cb) => {
     if (!repoPath || !findGitRoot(repoPath)) return callback({ success: false, code: "notRepo", error: "Not a git repository" });
     try {
-      callback(await switchBranch(repoPath, { branch, create, stash }, runGit));
+      const result = await switchBranch(repoPath, { branch, create, stash }, runGit);
+      invalidateGitCaches(repoPath);
+      callback(result);
     } catch (error) {
       callback({ success: false, code: "unknown", error: errMsg(error) });
     }

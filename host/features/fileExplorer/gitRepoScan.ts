@@ -15,18 +15,25 @@ export const SCAN_SKIP_DIRS: Set<string> = new Set([
 // the panel raises this for monorepos whose real repos live at packages/*/.
 export const SCAN_DEFAULTS = { maxDepth: 1, deepMaxDepth: 3, timeoutMs: 5000, cacheTtlMs: 30000 };
 
+// Each call may answer sync or async, so in-memory fakes in tests stay plain functions.
 export interface ScanRepoFs {
-  existsSync(p: string): boolean;
-  readdirSync(p: string, opts: { withFileTypes: true }): fs.Dirent[];
+  exists(p: string): boolean | Promise<boolean>;
+  readdir(p: string): fs.Dirent[] | Promise<fs.Dirent[]>;
 }
 
 export interface RepoEntry { path: string; relPath: string; depth: number }
 export interface ScanOptions { maxDepth?: number; timeoutMs?: number; cacheTtlMs?: number; now?: () => number; io?: ScanRepoFs }
 
-const _scanCache = new Map<string, { ts: number; repos: RepoEntry[] }>(); // rootPath → { ts, repos }
+const fsIo: ScanRepoFs = {
+  exists: (p) => fs.promises.access(p).then(() => true, () => false),
+  readdir: (p) => fs.promises.readdir(p, { withFileTypes: true })
+};
 
-export const isRepo = (dir: string, io: ScanRepoFs = fs) => {
-  try { return io.existsSync(path.join(dir, ".git")); } catch { return false; }
+const _scanCache = new Map<string, { ts: number; repos: RepoEntry[] }>(); // rootPath → { ts, repos }
+const _scanPending = new Map<string, Promise<RepoEntry[]>>();
+
+export const isRepo = async (dir: string, io: ScanRepoFs = fsIo) => {
+  try { return await io.exists(path.join(dir, ".git")); } catch { return false; }
 };
 
 /**
@@ -36,12 +43,12 @@ export const isRepo = (dir: string, io: ScanRepoFs = fs) => {
  *
  * @returns {Array<{path, relPath, depth}>}
  */
-export function scanRepos(rootPath: string | null | undefined, {
+export async function scanRepos(rootPath: string | null | undefined, {
   maxDepth = SCAN_DEFAULTS.maxDepth,
   timeoutMs = SCAN_DEFAULTS.timeoutMs,
   now = () => Date.now(),
-  io = fs
-}: ScanOptions = {}): RepoEntry[] {
+  io = fsIo
+}: ScanOptions = {}): Promise<RepoEntry[]> {
   if (!rootPath) return [];
   const root = path.resolve(rootPath);
   const deadline = now() + timeoutMs;
@@ -51,13 +58,13 @@ export function scanRepos(rootPath: string | null | undefined, {
   while (queue.length) {
     if (now() > deadline) break;
     const { dir, depth } = queue.shift()!;
-    if (isRepo(dir, io)) {
+    if (await isRepo(dir, io)) {
       found.push({ path: dir, relPath: dir === root ? "" : path.relative(root, dir), depth });
     }
     if (depth >= maxDepth) continue;
 
     let entries;
-    try { entries = io.readdirSync(dir, { withFileTypes: true }); } catch { continue; }
+    try { entries = await io.readdir(dir); } catch { continue; }
     for (const entry of entries) {
       if (!entry.isDirectory() || entry.isSymbolicLink()) continue;
       if (SCAN_SKIP_DIRS.has(entry.name)) continue;
@@ -71,24 +78,38 @@ export function scanRepos(rootPath: string | null | undefined, {
 const cacheKey = (rootPath: string | null | undefined, maxDepth: number | undefined) =>
   `${path.resolve(rootPath || "")}::${maxDepth ?? SCAN_DEFAULTS.maxDepth}`;
 
-// Same as scanRepos, memoized per root+depth. A tree expand must not re-walk the disk.
-export function scanReposCached(rootPath: string | null | undefined, opts: ScanOptions = {}): RepoEntry[] {
+// Same as scanRepos, memoized per root+depth and de-duplicated while a walk is in flight.
+export function scanReposCached(rootPath: string | null | undefined, opts: ScanOptions = {}): Promise<RepoEntry[]> {
   const now = opts.now || (() => Date.now());
   const ttl = opts.cacheTtlMs ?? SCAN_DEFAULTS.cacheTtlMs;
   const key = cacheKey(rootPath, opts.maxDepth);
+  const pending = _scanPending.get(key);
+  if (pending) return pending;
   const hit = _scanCache.get(key);
-  if (hit && now() - hit.ts < ttl) return hit.repos;
-  const repos = scanRepos(rootPath, opts);
-  _scanCache.set(key, { ts: now(), repos });
-  return repos;
+  if (hit && now() - hit.ts < ttl) return Promise.resolve(hit.repos);
+  const run = scanRepos(rootPath, opts).then((repos) => {
+    // An invalidate during the walk drops this run, so its result must not land in the cache.
+    if (_scanPending.get(key) === run) _scanCache.set(key, { ts: now(), repos });
+    return repos;
+  }).finally(() => {
+    if (_scanPending.get(key) === run) _scanPending.delete(key);
+  });
+  _scanPending.set(key, run);
+  return run;
 }
 
 // Drops every depth cached for that root, so "refresh" means refresh at any depth.
 export function invalidateRepoScan(rootPath?: string | null) {
-  if (!rootPath) return _scanCache.clear();
+  if (!rootPath) {
+    _scanCache.clear();
+    _scanPending.clear();
+    return;
+  }
   const prefix = `${path.resolve(rootPath)}::`;
-  for (const key of _scanCache.keys()) {
-    if (key.startsWith(prefix)) _scanCache.delete(key);
+  for (const cache of [_scanCache, _scanPending]) {
+    for (const key of cache.keys()) {
+      if (key.startsWith(prefix)) cache.delete(key);
+    }
   }
 }
 

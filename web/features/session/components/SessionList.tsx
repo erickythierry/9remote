@@ -13,10 +13,10 @@ import { ArrowRight, KeyRound, QrCode, RefreshCw } from "@/shared/components/ui/
 import { vibrate } from "@/shared/utils/vibration";
 import { useI18n } from "@/shared/i18n";
 import { useFleetStore } from "@/shared/stores/fleetStore";
-import HostTree from "@/features/hosts/components/HostTree";
+import { useShallow } from "zustand/react/shallow";
+import HostTree, { FleetHostTree } from "@/features/hosts/components/HostTree";
 import AddHostModal from "@/features/hosts/components/AddHostModal";
 import { orderedHostsOf } from "@/features/hosts/lib/fleetTree";
-import { makeFleetActions } from "@/features/hosts/lib/fleetActions";
 import { sessionWorkspaceId } from "@/features/terminal/lib/paneLayout";
 import { isHostMachine } from "@/shared/utils/localOrigin";
 import { reloadWhenHostReady } from "@/shared/utils/hostReady";
@@ -24,7 +24,6 @@ import SessionBackgroundModal from "@/features/terminal/components/SessionBackgr
 
 export interface SessionListProps {
   sessions: any[];
-  cwdBySession?: Record<string, string>;
   connected?: boolean;
   onSelect?: (sessionId: string) => void;
   onCreate?: (
@@ -75,7 +74,7 @@ export interface SessionListProps {
 // Mobile-only: on desktop the sidebar already lists workspaces and terminals with more
 // operations, so this screen would only be a larger, weaker copy of it.
 export default function SessionList({
-  sessions, cwdBySession = {}, connected: propConnected, onSelect, onCreate, onDelete, onRename, onLogout, onOpenRemote,
+  sessions, connected: propConnected, onSelect, onCreate, onDelete, onRename, onLogout, onOpenRemote,
   tunnelUrl, apiKey, connectionMode = "tunnel",
   isActive = true, busRef: propBusRef, subscribeToPush, unsubscribeFromPush,
   onResumeAgentSession = null,
@@ -90,7 +89,7 @@ export default function SessionList({
   const { t } = useI18n();
   // Callers may pass no bus; the store is the single live connection anyway
   const activeFileBus = fileBus || useFileBusStore.getState();
-  const fleetHosts = Object.values(useFleetStore((s) => s.hosts));
+  const fleetHosts = useFleetStore(useShallow((s) => Object.values(s.hosts)));
   // The viewed host is a POINTER, not a status: it keeps its rich branch (label,
   // sessions, its own disconnect/reconnect doors) online, offline and connecting
   // alike — picking it by status made a deliberately disconnected host fall
@@ -112,6 +111,7 @@ export default function SessionList({
   const setContext = useSlideMenuStore((s) => s.setContext);
   const setCallbacks = useSlideMenuStore((s) => s.setCallbacks);
   const pushView = useTerminalStore((s) => s.pushView);
+  const cwdBySession = useTerminalStore((s) => s.cwdBySession);
   // Pairing QR lives on the host's own page — hide the entry on the public web.
   const isHostUi = isHostMachine();
 
@@ -251,10 +251,10 @@ export default function SessionList({
                     ...currentHost,
                     workspaces,
                     sessions,
-                    statusMap: sessionStatus,
-                    onDisconnect: onMainDisconnect,
-                    onConnect: onMainReconnect
+                    statusMap: sessionStatus
                   }}
+                  onDisconnect={onMainDisconnect}
+                  onConnect={onMainReconnect}
                   busRef={busRef}
                   onResumeAgentSession={onResumeAgentSession}
                   actions={{
@@ -282,14 +282,12 @@ export default function SessionList({
                   rowCls="active:bg-surface-2 active:text-text"
                 />
               ) : (
-                <HostTree
+                <FleetHostTree
                   mobile
-                  host={{ ...h, onDisconnect: () => useFleetStore.getState().disconnectHost(h.key) }}
-                  actions={{
-                    ...makeFleetActions(h, { onSelectSession: onSelect }),
-                    renameHost: onRenameHost || undefined,
-                    deleteHost: onDeleteHost || undefined
-                  }}
+                  host={h}
+                  onSelectSession={onSelect}
+                  onRenameHost={onRenameHost}
+                  onDeleteHost={onDeleteHost}
                   connected={connected}
                   onOpenRemoteHost={onOpenRemoteHost}
                   onOpenMobileHost={onOpenMobileHost}

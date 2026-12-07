@@ -49,7 +49,7 @@ import { isLoopbackOrigin } from "@/shared/utils/localOrigin";
 import { AGENT_PORT, LOCAL_HOST_STATE } from "@/shared/constants/API";
 
 import SessionList from "@/features/session/components/SessionList";
-import { useFleetStore, emitWhenReady } from "@/shared/stores/fleetStore";
+import { useFleetStore, emitWhenReady, type FleetHost } from "@/shared/stores/fleetStore";
 import { useConnectionStore } from "@/shared/stores/connectionStore";
 import { connOf, useAllSessionStatus } from "@/shared/transport/hostConn";
 import { useAttentionCycle } from "@/features/terminal/hooks/useAttentionCycle";
@@ -63,6 +63,8 @@ import { useBrowserStore } from "@/shared/stores/browserStore";
 import SvarFileManager from "@/features/fileExplorer/components/SvarFileManager";
 import { useFileManagerStore } from "@/shared/stores/fileManagerStore";
 const NO_FILE_MANAGER_TABS: never[] = [];
+const LAYOUT_HOST_FIELDS = ["key", "label", "sessions", "workspaces", "status", "carrier", "platform", "remoteAvailable", "remoteStatus", "updating", "version", "isCodespaces"] as const;
+type LayoutHost = Pick<FleetHost, typeof LAYOUT_HOST_FIELDS[number]>;
 import { BROWSER_OPEN_URL_EVENT } from "@/features/fileExplorer/lib/previewInBrowser";
 import WorkspaceList from "@/features/fileExplorer/components/WorkspaceList";
 import AgentDashboardView from "@/features/session/components/AgentDashboardView";
@@ -100,7 +102,6 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
 
   const {
     viewStack,
-    agentBySession,
     openedSessions,
     pushView,
     popView: storePopView,
@@ -112,12 +113,10 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
     reorderOpenedSessions,
     activeWorkspaceId,
     setActiveWorkspaceId,
-    livePanes,
     touchLivePane,
     mountedWorkspaces,
     markWorkspaceMounted,
     reset: resetStore,
-    cwdBySession,
     sidebarCollapsed,
     toggleSidebar,
     sidebarWidth,
@@ -160,12 +159,10 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
     reorderOpenedSessions: s.reorderOpenedSessions,
     activeWorkspaceId: s.activeWorkspaceId,
     setActiveWorkspaceId: s.setActiveWorkspaceId,
-    livePanes: s.livePanes,
     touchLivePane: s.touchLivePane,
     mountedWorkspaces: s.mountedWorkspaces,
     markWorkspaceMounted: s.markWorkspaceMounted,
     reset: s.reset,
-    cwdBySession: s.cwdBySession,
     sidebarCollapsed: s.sidebarCollapsed,
     toggleSidebar: s.toggleSidebar,
     sidebarWidth: s.sidebarWidth,
@@ -195,7 +192,6 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
     artifactTitle: s.artifactTitle,
     pushArtifact: s.pushArtifact,
     removeArtifact: s.removeArtifact,
-    agentBySession: s.agentBySession,
   })));
 
   const router = useRouter();
@@ -287,7 +283,16 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
   // Other hosts' sessions/workspaces, workspace ids scoped "head:" — they ride the
   // SAME workspace model (nav, panes, tabs) as the main host's, so a foreign
   // terminal opens as a real parallel tab instead of a host switch.
-  const fleetHostsMap = useFleetStore((s) => s.hosts);
+  // Only the fields read below: statusMap/tasksBySession churn must not re-render the root.
+  const hostFields = useFleetStore(useShallow((s) => Object.values(s.hosts).flatMap((h) => LAYOUT_HOST_FIELDS.map((f) => h[f]))));
+  const fleetHostsMap = useMemo(() => {
+    const out: Record<string, LayoutHost> = {};
+    for (let i = 0; i < hostFields.length; i += LAYOUT_HOST_FIELDS.length) {
+      const row = Object.fromEntries(LAYOUT_HOST_FIELDS.map((f, j) => [f, hostFields[i + j]])) as LayoutHost;
+      out[row.key] = row;
+    }
+    return out;
+  }, [hostFields]);
   // Single lane: the main host's lists ride the fleet store entry like every other
   // host. Memoized so the [] fallback keeps one identity across renders.
   const mainHost = fleetHostsMap[currentFleetKey];
@@ -434,6 +439,15 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
     ? currentView.sessionId
     : (isTerminalView ? openedSessions[openedSessions.length - 1] || null : null);
 
+  // The file nav reads only the viewed terminal's cwd; a cd in any other pane must not re-render the root.
+  const viewSessionId = currentView?.type === "terminal" ? currentView.sessionId ?? null : null;
+  const viewCwd = useTerminalStore((s) => (viewSessionId ? s.cwdBySession[viewSessionId] : undefined));
+  const viewCwdBySession = useMemo<Record<string, string>>(
+    () => (viewSessionId && viewCwd ? { [viewSessionId]: viewCwd } : {}),
+    [viewSessionId, viewCwd]
+  );
+  const viewIsChatUi = useTerminalStore((s) => !!(viewSessionId && s.agentBySession?.[viewSessionId]?.endsWith("-ui")));
+
   const paneRegistry = usePaneRegistry({ isDesktop, isTerminalView, activeSessionId, currentView, openedSessions });
 
   const nav = useSessionNavigation({
@@ -448,7 +462,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
     systemInfo, mobileEditor, setMobileEditor, openFileRef,
     handleOpenWorkspaceList, handleOpenFiles, handleSelectWorkspace, handleBrowseFolder,
     handlePathChange, handleOpenFile, handleOpenGit, handleSetWorkspace
-  } = useWorkspaceFileNav({ pushView, viewStack, setViewStack, currentView, cwdBySession, sessions, isDesktop, fileBus, scope: connScope });
+  } = useWorkspaceFileNav({ pushView, viewStack, setViewStack, currentView, cwdBySession: viewCwdBySession, sessions, isDesktop, fileBus, scope: connScope });
 
   // Folder picker → create a workspace rooted there, then offer its first terminal.
   const [folderPicker, setFolderPicker] = useState<{ initialPath: string | null } | null>(null); // { initialPath } | null
@@ -1022,7 +1036,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
   // here, outside .terminal-container, so it also covers the safe area.
   const shellCanvas = !isDesktop && (
     currentView.type === "list" ||
-    (currentView.type === "terminal" && !!agentBySession?.[currentView.sessionId ?? ""]?.endsWith("-ui"))
+    (currentView.type === "terminal" && viewIsChatUi)
   );
 
   return (
@@ -1046,7 +1060,6 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
         <TabPanel active={currentView.type === "list"} dir={navDir} className="z-10">
           <SessionList
             sessions={sessions}
-            cwdBySession={cwdBySession}
             connected={connected}
             onSelect={nav.handleSelectSession}
             onCreate={nav.handleCreateSession}
@@ -1103,9 +1116,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
             activeSession={activeSession}
             activeWorkspaceId={activeWorkspaceId}
             openedSessions={openedSessions}
-            livePanes={livePanes}
             mountedWorkspaces={mountedWorkspaces}
-            cwdBySession={cwdBySession}
             isDesktop={isDesktop}
             isTerminalView={isTerminalView}
             pairDashboard={isDesktop && currentView?.type === "pair" ? <AgentDashboardView /> : null}
@@ -1419,7 +1430,7 @@ export default function WorkspaceLayout({ children }: { children: ReactNode }) {
         {/* Phone dock asked which host to mirror */}
         {remotePicker && (
           <RemoteHostPicker
-            hosts={remoteReadyHosts}
+            hosts={remoteReadyHosts as FleetHost[]}
             onPick={pickRemoteHost}
             onClose={() => setRemotePicker(false)}
           />

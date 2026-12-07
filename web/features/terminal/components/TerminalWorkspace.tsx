@@ -5,6 +5,7 @@ import { useI18n } from "@/shared/i18n";
 import { useTerminalStore } from "@/shared/stores/terminalStore";
 import { useConnectionStore } from "@/shared/stores/connectionStore";
 import { useFleetStore } from "@/shared/stores/fleetStore";
+import { useShallow } from "zustand/react/shallow";
 import { connOf, connForSession, useSessionStatus } from "@/shared/transport/hostConn";
 import { useNotificationStore } from "@/shared/stores/notificationStore";
 import { PANE_WIDTH, PANE_GAP_PX, PANE_ROW_PADDING_PX, BG_LIST_TIMEOUT_MS } from "@/features/terminal/constants/terminalConfig";
@@ -94,9 +95,7 @@ export interface TerminalWorkspaceProps {
   activeSession?: any;
   activeWorkspaceId?: string | null;
   openedSessions?: any[];
-  livePanes?: any[];
   mountedWorkspaces?: any;
-  cwdBySession?: Record<string, string>;
   sessionStatus?: any;
   notifications?: any;
   isDesktop?: boolean;
@@ -157,7 +156,7 @@ export interface TerminalWorkspaceProps {
 function TerminalWorkspace({
   bus, busRef, connected, carrier, platform, hostVersion, agentVersion,
   sessions = [], workspaces = [], activeSessionId, activeSession, activeWorkspaceId,
-  openedSessions = [], livePanes = [], mountedWorkspaces = {}, cwdBySession = {},
+  openedSessions = [], mountedWorkspaces = {},
   sessionStatus, notifications,
   isDesktop = false, isTerminalView = false, slideClass = "", shells = [],
   pairDashboard = null,
@@ -215,6 +214,7 @@ function TerminalWorkspace({
   // published to MobileDock rather than looked up by id.
   const [mobilePinSlot, setMobilePinSlot] = useState<HTMLDivElement | null>(null);
 
+  const livePanes = useTerminalStore((s) => s.livePanes);
   // Builds three Sets and two Maps — recomputing it on every unrelated render (status tick,
   // cwd update) also hands every consumer fresh collection identities.
   const { workspaceSessionIds, workspaceOpenedSessions, renderedSessions, mountedSet, workspaceIndex } = useMemo(
@@ -240,7 +240,8 @@ function TerminalWorkspace({
   // workspacePath of the focused terminal (a workspace migrated from a group has no path),
   // else the folder it was opened in — a new terminal outside any workspace has no workspacePath yet.
   const activeWorkspace = workspaces.find((w) => w.id === activeWorkspaceId);
-  const baseRoot: string | null = activeWorkspace?.path || activeSession?.workspacePath || activeSession?.cwd || (activeSessionId ? cwdBySession[activeSessionId] : null) || null;
+  const activeCwdFromStore = useTerminalStore((s) => (activeSessionId ? s.cwdBySession[activeSessionId] : undefined));
+  const baseRoot: string | null = activeWorkspace?.path || activeSession?.workspacePath || activeSession?.cwd || activeCwdFromStore || null;
   // A pane's folder button reveals its live cwd into the files tab only — git/worktrees
   // tabs keep the workspace root, so a deep cwd must not blank their repo scan.
   const rightPanelRoots = useTerminalStore((s) => s.rightPanelRoots);
@@ -273,7 +274,7 @@ function TerminalWorkspace({
   const headerModalBusRef = connOf(activeWsHostKey).busRef;
   const [foreignShells, setForeignShells] = useState<any[]>([]);
   const activeHostStatus = useFleetStore((s) => (activeWsHostKey ? s.hosts[activeWsHostKey]?.status || null : null));
-  const fleetHosts = useFleetStore((s) => s.hosts);
+  const updatingHosts = useFleetStore(useShallow((s) => Object.keys(s.hosts).filter((k) => s.hosts[k].updating)));
   const currentKey = useFleetStore((s) => s.currentKey);
   useEffect(() => {
     if (!activeWsHostKey) return;
@@ -321,7 +322,7 @@ function TerminalWorkspace({
   // Where the focused terminal actually stands — the panel opens the worktree holding it.
   // Chat UI panes emit no terminal OSC 7 — their dir comes from the session record.
   const activeCwd = activeSessionId
-    ? cwdBySession[activeSessionId] || sessions.find((s) => s.id === activeSessionId)?.cwd || null
+    ? activeCwdFromStore || sessions.find((s) => s.id === activeSessionId)?.cwd || null
     : null;
   // Switching terminals drops a manual reveal: that pin belongs to the pane it was taken
   // from, and keeping it would strand the tree on another terminal's worktree.
@@ -687,7 +688,6 @@ function TerminalWorkspace({
               onDeleteHost={onDeleteHost}
               busRef={activeBusRef}
               homeDir={homeDir ?? undefined}
-              cwdBySession={cwdBySession}
               connected={isConnected}
               width={sidebarWidth}
               onResize={setSidebarWidth}
@@ -822,7 +822,7 @@ function TerminalWorkspace({
               // This pane's machine is restarting for a self-update: the wire is
               // about to die, so the pane goes read-only until it reports back.
               const hostKey = connForSession(sessionId).head || currentKey;
-              const hostUpdating = !!(hostKey ? fleetHosts[hostKey]?.updating : false);
+              const hostUpdating = !!hostKey && updatingHosts.includes(hostKey);
               // Background pool position — matches the header tab order
               const bgIndex = tabIndexBySession.get(sessionId) ?? 0;
               // Panes outside the active workspace stay mounted (LRU) but fully hidden
@@ -1010,7 +1010,7 @@ function TerminalWorkspace({
       {/* One status bar for the whole view, spanning sidebar + panes + side panels */}
       {isDesktop && !showEmptyState && (
         <TerminalStatusBar
-          cwd={activeSessionId ? (cwdBySession[activeSessionId] || activeSession?.cwd || activeWorkspace?.path || "") : ""}
+          cwd={activeSessionId ? (activeCwdFromStore || activeSession?.cwd || activeWorkspace?.path || "") : ""}
           workspacePath={activeSession?.workspacePath || activeWorkspace?.path || null}
           sessionId={activeSessionId || ""}
           hostKey={activeSession?.hostKey || null}

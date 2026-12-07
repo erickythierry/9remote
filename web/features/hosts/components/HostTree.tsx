@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { Fragment, memo, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useTreeCollapse, TREE_ROOT } from "@/features/hosts/lib/treeCollapse";
 import {
   Check, Download, EyeOff, GripVertical, Image, Loader2, MoreHorizontal, Pencil, Plus, Trash2, X
@@ -33,11 +33,13 @@ import HostTreeRow from "./HostTreeRow";
 import HostUpdateProgress from "./HostUpdateProgress";
 import HostApprovalNotice from "./HostApprovalNotice";
 import { hostTree, type FleetHost } from "../lib/fleetTree";
-import type { FleetActions } from "../lib/fleetActions";
+import { makeFleetActions, type FleetActions, type FleetActionsOptions } from "../lib/fleetActions";
 
 export interface HostTreeProps {
   host: FleetHost;
   actions?: Partial<FleetActions>;
+  onDisconnect?: ((key: string) => void) | null;
+  onConnect?: (() => void) | null;
   busRef?: React.MutableRefObject<any> | null;
   activeSessionId?: string | null;
   activeWorkspaceId?: string | null;
@@ -68,9 +70,11 @@ export interface HostTreeProps {
  * and fleet-bus meets — see makeFleetActions). Whatever an action set leaves
  * null, its affordance simply does not render.
  */
-export default function HostTree({
+function HostTree({
   host,
   actions = {},
+  onDisconnect = null,
+  onConnect = null,
   busRef = null,
   activeSessionId = null,
   activeWorkspaceId = null,
@@ -187,8 +191,8 @@ export default function HostTree({
           if (!open) useFleetStore.getState().ensureHost(host.key);
           toggleNode(TREE_ROOT);
         } : null}
-        onConnect={status === "offline" ? ((host as any).onConnect || (() => useFleetStore.getState().connectHost(host.key))) : null}
-        onDisconnect={(host as any).onDisconnect}
+        onConnect={status === "offline" ? (onConnect || (() => useFleetStore.getState().connectHost(host.key))) : null}
+        onDisconnect={onDisconnect ? () => onDisconnect(host.key) : null}
         onAddWorkspace={actionable ? (menuAddWorkspace ?? (status !== "full" ? () => setWsPicker(true) : null)) : null}
         onRename={actions.renameHost}
         onDelete={actions.deleteHost}
@@ -509,6 +513,30 @@ export default function HostTree({
     </div>
   );
 }
+
+export default memo(HostTree);
+
+export interface FleetHostTreeProps extends Omit<HostTreeProps, "actions" | "onDisconnect" | "onConnect"> {
+  onSelectSession?: FleetActionsOptions["onSelectSession"];
+  onSelectWorkspace?: FleetActionsOptions["onSelectWorkspace"];
+  onRenameHost?: ((key: string, name: string) => void) | null;
+  onDeleteHost?: ((key: string) => void) | null;
+}
+
+const disconnectFleetHost = (key: string) => useFleetStore.getState().disconnectHost(key);
+
+// A non-current host's tree: actions built once per host so other hosts' events skip it.
+export const FleetHostTree = memo(function FleetHostTree({
+  onSelectSession = null, onSelectWorkspace = null, onRenameHost = null, onDeleteHost = null, ...props
+}: FleetHostTreeProps) {
+  const { key, full } = props.host;
+  const actions = useMemo(() => ({
+    ...makeFleetActions({ key, full: (full as string | null) ?? null }, { onSelectSession, onSelectWorkspace }),
+    renameHost: onRenameHost || undefined,
+    deleteHost: onDeleteHost || undefined
+  }), [key, full, onSelectSession, onSelectWorkspace, onRenameHost, onDeleteHost]);
+  return <HostTree {...props} actions={actions} onDisconnect={disconnectFleetHost} />;
+});
 
 interface BrowserTreeRowProps {
   busRef?: any;

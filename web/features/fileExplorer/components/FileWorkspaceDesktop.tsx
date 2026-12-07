@@ -17,7 +17,8 @@ import {
   BOTTOM_PANEL_DEFAULT_HEIGHT,
   STORAGE_KEYS,
   MAX_OPEN_TABS,
-  GIT_REFRESH_EVENT
+  GIT_REFRESH_EVENT,
+  GIT_STATUS_DEBOUNCE_MS
 } from "../constants/fileExplorer";
 
 interface FileWorkspaceDesktopProps {
@@ -201,8 +202,16 @@ export default function FileWorkspaceDesktop({
     };
     fetchBranch();
     if (typeof window === "undefined") return;
-    window.addEventListener(GIT_REFRESH_EVENT, fetchBranch);
-    return () => window.removeEventListener(GIT_REFRESH_EVENT, fetchBranch);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const handler = () => {
+      clearTimeout(timer);
+      timer = setTimeout(fetchBranch, GIT_STATUS_DEBOUNCE_MS);
+    };
+    window.addEventListener(GIT_REFRESH_EVENT, handler);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(GIT_REFRESH_EVENT, handler);
+    };
   }, [workspace, fileBus, activeFile]);
 
   // Keyboard shortcuts

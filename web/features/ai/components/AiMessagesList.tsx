@@ -22,6 +22,16 @@ import { anchorFrom, anchoredScrollTop, AT_BOTTOM_PX } from "../lib/scrollAnchor
 
 const EMPTY_MESSAGES: any[] = [];
 
+// Streaming replaces only the last message object, so the rest of the key comes from here.
+const structureSegments = new WeakMap<object, string>();
+const structureSegment = (m: any) => {
+  const cached = structureSegments.get(m);
+  if (cached !== undefined) return cached;
+  const seg = `${m.id}:${m.thinking ? 1 : 0}:${m.content ? 1 : 0}:${m.tools?.length || 0}:${m.diffs?.length || 0}:${m.permission ? 1 : 0}`;
+  structureSegments.set(m, seg);
+  return seg;
+};
+
 // Hold element directly: React reconciles by key so the node survives prepend.
 const measure = (el: HTMLElement | null, node: HTMLElement | null) => {
   if (!el || !node) return null;
@@ -427,7 +437,17 @@ export const AiMessagesList = memo(function AiMessagesList({
   const rewindAsksRef = useRef(0);
   // Fresh poll state per session — a carried-over answer or counter hid the edit button for good.
   useEffect(() => { setRewind(null); rewindAsksRef.current = 0; }, [sessionId]);
-  const promptCount = useMemo(() => messages.filter((m: any) => m.role === "user").length, [messages]);
+  // Turn index counted from thread end so host and client agree regardless of paging.
+  const rewindIndex = useMemo(() => {
+    const out = new Map();
+    let n = 0;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role !== "user") continue;
+      out.set(messages[i].id, n++);
+    }
+    return out;
+  }, [messages]);
+  const promptCount = rewindIndex.size;
   useEffect(() => {
     if (rewind?.ok || rewind?.supported === false) return;
     if (rewindAsksRef.current >= REWIND_ASKS_MAX) return;
@@ -444,17 +464,6 @@ export const AiMessagesList = memo(function AiMessagesList({
   }, [onListRewindPoints, engine, sessionId, promptCount, rewind?.ok, rewind?.supported]);
 
   const canRewind = Boolean(rewind?.ok);
-
-  // Turn index counted from thread end so host and client agree regardless of paging.
-  const rewindIndex = useMemo(() => {
-    const out = new Map();
-    let n = 0;
-    for (let i = messages.length - 1; i >= 0; i--) {
-      if (messages[i].role !== "user") continue;
-      out.set(messages[i].id, n++);
-    }
-    return out;
-  }, [messages]);
 
   const turns = useMemo(() => {
     const out = [];
@@ -565,7 +574,7 @@ export const AiMessagesList = memo(function AiMessagesList({
 
   // Auto-scroll triggers on new message structure, not on every streaming token.
   const structureKey = useMemo(
-    () => messages.map((m: any) => `${m.id}:${m.thinking ? 1 : 0}:${m.content ? 1 : 0}:${m.tools?.length || 0}:${m.diffs?.length || 0}:${m.permission ? 1 : 0}`).join("|"),
+    () => messages.map(structureSegment).join("|"),
     [messages]
   );
 
@@ -606,10 +615,8 @@ export const AiMessagesList = memo(function AiMessagesList({
   }, [structureKey]);
 
   // Streaming text grows in place without changing structure; throttled catch-up, only when pinned at bottom.
-  const contentLength = useMemo(
-    () => messages.reduce((sum: number, m: any) => sum + (m.content?.length || 0), 0),
-    [messages]
-  );
+  // Only the tail message streams, so its length plus the count tracks growth.
+  const contentLength = `${messages.length}:${messages[messages.length - 1]?.content?.length || 0}`;
 
   useEffect(() => {
     if (!isAtBottomRef.current) return;

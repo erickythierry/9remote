@@ -13,8 +13,8 @@ import {
 import { findGitRoot, migrateGroupsToWorkspaces } from "../features/terminal/workspaceMigration.js";
 
 let pass = 0, fail = 0;
-const test = (name: string, fn: { (): void; (): void; (): void; (): void; (): void; (): void; (): void; (): void; (): void; (): void; (): void; (): void; (): void; (): void; (): void; }) => {
-  try { fn(); pass++; console.log(`  ✓ ${name}`); }
+const test = async (name: string, fn: () => void | Promise<void>) => {
+  try { await fn(); pass++; console.log(`  ✓ ${name}`); }
   catch (e) { fail++; console.error(`  ✗ ${name}\n    ${e.message}`); }
 };
 
@@ -47,27 +47,27 @@ try {
 
   // ---- scan ----
 
-  test("scan finds the root and the nested repo", () => {
-    const repos = scanRepos(root, { maxDepth: 2 });
+  await test("scan finds the root and the nested repo", async () => {
+    const repos = await scanRepos(root, { maxDepth: 2 });
     const rel = repos.map((r) => r.relPath).sort();
     assert.ok(rel.includes(""), "root repo");
     assert.ok(rel.includes(path.join("packages", "lib")), "nested repo");
   });
 
-  test("scan never descends into node_modules", () => {
-    const repos = scanRepos(root, { maxDepth: 4 });
+  await test("scan never descends into node_modules", async () => {
+    const repos = await scanRepos(root, { maxDepth: 4 });
     assert.ok(!repos.some((r) => r.path.includes("node_modules")), repos.map((r) => r.relPath).join(","));
   });
 
-  test("scanning a plain directory that is not a repo yields nothing", () => {
+  await test("scanning a plain directory that is not a repo yields nothing", async () => {
     const plain = path.join(tmp, "plain");
     fs.mkdirSync(plain, { recursive: true });
-    assert.deepEqual(scanRepos(plain, { maxDepth: 2 }), []);
+    assert.deepEqual(await scanRepos(plain, { maxDepth: 2 }), []);
   });
 
   // ---- worktrees ----
 
-  test("real `git worktree list --porcelain` parses into main + linked", () => {
+  await test("real `git worktree list --porcelain` parses into main + linked", async () => {
     const trees = parseWorktreeList(git(["worktree", "list", "--porcelain"], root));
     assert.equal(trees.length, 2);
     assert.equal(trees[0].isMain, true);
@@ -77,7 +77,7 @@ try {
     assert.equal(fs.realpathSync(linked.path), fs.realpathSync(wtPath));
   });
 
-  test("git refuses a second worktree on a checked-out branch, and we predict it", () => {
+  await test("git refuses a second worktree on a checked-out branch, and we predict it", async () => {
     const trees = parseWorktreeList(git(["worktree", "list", "--porcelain"], root));
     const branches = parseBranchList(
       git(["branch", "-a", "--format=%(refname)%09%(refname:short)%09%(upstream:short)%09%(HEAD)"], root),
@@ -93,7 +93,7 @@ try {
     assert.ok(refused, "git itself refuses — our flag matched reality");
   });
 
-  test("a local branch with a slash is not mistaken for a remote", () => {
+  await test("a local branch with a slash is not mistaken for a remote", async () => {
     const branches = parseBranchList(
       git(["branch", "-a", "--format=%(refname)%09%(refname:short)%09%(upstream:short)%09%(HEAD)"], root),
       []
@@ -101,7 +101,7 @@ try {
     assert.equal(branches.find((b) => b.name === "release/2.4").isRemote, false);
   });
 
-  test("the current branch is the one git reports", () => {
+  await test("the current branch is the one git reports", async () => {
     const branches = parseBranchList(
       git(["branch", "-a", "--format=%(refname)%09%(refname:short)%09%(upstream:short)%09%(HEAD)"], root),
       []
@@ -112,7 +112,7 @@ try {
 
   // ---- terminals inside a worktree ----
 
-  test("a terminal rooted in the worktree blocks a silent removal", () => {
+  await test("a terminal rooted in the worktree blocks a silent removal", async () => {
     const sessions = [
       { id: "t1", name: "dev", workspacePath: wtPath },
       { id: "t2", name: "build", workspacePath: root }
@@ -121,7 +121,7 @@ try {
     assert.deepEqual(busy.map((s) => s.name), ["dev"]);
   });
 
-  test("git removes the worktree once nothing holds it", () => {
+  await test("git removes the worktree once nothing holds it", async () => {
     git(["worktree", "remove", wtPath], root);
     const trees = parseWorktreeList(git(["worktree", "list", "--porcelain"], root));
     assert.equal(trees.length, 1);
@@ -130,12 +130,12 @@ try {
 
   // ---- migration against the real tree ----
 
-  test("findGitRoot walks a real nested path back to its repo", () => {
+  await test("findGitRoot walks a real nested path back to its repo", async () => {
     assert.equal(fs.realpathSync(findGitRoot(path.join(nested, "..", "lib"))), fs.realpathSync(nested));
     assert.equal(fs.realpathSync(findGitRoot(path.join(root, "packages"))), fs.realpathSync(root));
   });
 
-  test("ungrouped sessions migrate onto the repo they were sitting in", () => {
+  await test("ungrouped sessions migrate onto the repo they were sitting in", async () => {
     const sessions = new Map([
       ["s1", { cwd: root }],
       ["s2", { cwd: path.join(root, "packages") }],
@@ -151,7 +151,7 @@ try {
     assert.equal(out.workspaces.length, 3);
   });
 
-  test("every migrated session is pinned to a real directory on disk", () => {
+  await test("every migrated session is pinned to a real directory on disk", async () => {
     const out = migrateGroupsToWorkspaces({}, new Map([["s1", { cwd: path.join(root, "packages") }]]));
     const pinned = out.sessionPaths.s1;
     assert.ok(pinned, "a session with no workspacePath would show an empty tree");
@@ -159,7 +159,7 @@ try {
     assert.equal(fs.realpathSync(pinned), fs.realpathSync(root));
   });
 
-  test("a real legacy group is migrated onto the repo its terminals lived in", () => {
+  await test("a real legacy group is migrated onto the repo its terminals lived in", async () => {
     const out = migrateGroupsToWorkspaces(
       { groups: [{ id: "g1", name: "My group", createdAt: 1 }], sessionGroups: { s1: "g1", s2: "g1" } },
       new Map([["s1", { cwd: root }], ["s2", { cwd: path.join(root, "packages") }]])
@@ -171,7 +171,7 @@ try {
     assert.equal(out.sessionWorkspaces.s2, "g1");
   });
 
-  test("no session is lost by migration", () => {
+  await test("no session is lost by migration", async () => {
     const sessions = new Map([["a", { cwd: root }], ["b", {}], ["c", { cwd: "/nope" }]]);
     const out = migrateGroupsToWorkspaces({ sessionOrder: ["a", "b", "c"] }, sessions);
     assert.deepEqual(out.sessionOrder, ["a", "b", "c"], "order survives even for unassigned sessions");

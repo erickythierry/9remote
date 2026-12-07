@@ -4,6 +4,7 @@ import { useMemo, useState } from "react";
 import { Check, ChevronLeft, Copy, Send, Trash2, X } from "@/shared/components/ui/Icon";
 import { vibrate } from "@/shared/utils/vibration";
 import { useFleetStore } from "@/shared/stores/fleetStore";
+import { useShallow } from "zustand/react/shallow";
 import { useTerminalStore } from "@/shared/stores/terminalStore";
 import { connForSession, useAllSessionStatus } from "@/shared/transport/hostConn";
 import { statusVisual } from "@/shared/utils/statusVisual";
@@ -36,7 +37,8 @@ export default function BrowserPickModal({
   const [prompt, setPrompt] = useState("");
   const [copied, setCopied] = useState(false);
   const [sentTo, setSentTo] = useState<string | null>(null);
-  const hosts = useFleetStore((s) => s.hosts);
+  // Rows are built from label + sessions only; status churn must not rebuild them.
+  const hostRows = useFleetStore(useShallow((s) => Object.values(s.hosts).flatMap((h) => [h.key, h.label, h.sessions])));
   const currentKey = useFleetStore((s) => s.currentKey);
   const agentBySession = useTerminalStore((s) => s.agentBySession || {});
   const sessionStatus = useAllSessionStatus();
@@ -50,9 +52,11 @@ export default function BrowserPickModal({
 
   // Main host's sessions first, then other hosts' — the tab strip's own order.
   const sessions = useMemo(() => {
-    const list = Object.values(hosts || {}).sort((a, b) => (a.key === currentKey ? -1 : b.key === currentKey ? 1 : 0));
+    const list = [];
+    for (let i = 0; i < hostRows.length; i += 3) list.push({ key: hostRows[i] as string, label: hostRows[i + 1] as string, sessions: hostRows[i + 2] as unknown[] });
+    list.sort((a, b) => (a.key === currentKey ? -1 : b.key === currentKey ? 1 : 0));
     return list.flatMap((h) => ((h.sessions || []) as any[]).map((s) => ({ ...s, hostLabel: h.key === currentKey ? null : (h.label || h.key) })));
-  }, [hosts, currentKey]);
+  }, [hostRows, currentKey]);
 
   const copyAll = async () => {
     vibrate();

@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { WORKSPACE_GIT_POLL_MS } from "../constants/terminalConfig";
 import { pollWhileVisible } from "@/shared/utils/visibilityPoll";
 import { useFileBusStore } from "@/shared/stores/fileBusStore";
-import { GIT_REFRESH_EVENT } from "@/features/fileExplorer/constants/fileExplorer.js";
+import { GIT_REFRESH_EVENT, GIT_STATUS_DEBOUNCE_MS } from "@/features/fileExplorer/constants/fileExplorer.js";
 
 export interface WorkspaceGitState {
   branch: string | null;
@@ -18,6 +18,7 @@ interface WorkspaceGitEntry {
   fileBus: any;
   inflight: boolean;
   onRefresh?: () => void;
+  refreshTimer?: ReturnType<typeof setTimeout>;
 }
 
 // Shared, ref-counted git branch per workspace path — one poll per unique path no
@@ -71,7 +72,10 @@ function acquire(wsPath: string, fileBus: any): WorkspaceGitEntry {
     fetchOnce(e, wsPath);
     e.stop = pollWhileVisible(() => fetchOnce(e, wsPath), WORKSPACE_GIT_POLL_MS);
     // Checkout/commit announce themselves here, so the branch label moves at once.
-    e.onRefresh = () => fetchOnce(e, wsPath);
+    e.onRefresh = () => {
+      clearTimeout(e.refreshTimer);
+      e.refreshTimer = setTimeout(() => fetchOnce(e, wsPath), GIT_STATUS_DEBOUNCE_MS);
+    };
     window.addEventListener(GIT_REFRESH_EVENT, e.onRefresh);
     return e;
   }
@@ -86,6 +90,7 @@ function release(wsPath: string, fileBus: any): void {
   entry.refs--;
   if (entry.refs > 0) return;
   entry.stop?.();
+  clearTimeout(entry.refreshTimer);
   if (entry.onRefresh) window.removeEventListener(GIT_REFRESH_EVENT, entry.onRefresh);
   map!.delete(wsPath);
 }

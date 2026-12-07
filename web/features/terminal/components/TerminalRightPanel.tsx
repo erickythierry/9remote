@@ -110,13 +110,6 @@ function TerminalRightPanel({
   const dirtyRepos = visibleRepos.filter((r: any) => countOf(r) > 0);
   // Badge on the Git tab: total changed files across the workspace's repos
   const dirtyCount = dirtyRepos.reduce((n: number, r: any) => n + countOf(r), 0);
-  const lastDirtyCountRef = useRef(dirtyCount);
-  useEffect(() => {
-    if (lastDirtyCountRef.current !== dirtyCount) {
-      lastDirtyCountRef.current = dirtyCount;
-      if (typeof window !== "undefined") window.dispatchEvent(new Event(GIT_REFRESH_EVENT));
-    }
-  }, [dirtyCount]);
 
   // Two visible tabs (trees is hidden) leave room for labels even at min width.
   const showTabLabels = !isDesktop || width >= RIGHT_PANEL_WIDTH.min;
@@ -279,7 +272,7 @@ function TerminalRightPanel({
             onClick={() => {
               refresh();
               treeActions?.refresh?.();
-              if (typeof window !== "undefined") window.dispatchEvent(new Event(GIT_REFRESH_EVENT));
+              if (typeof window !== "undefined") window.dispatchEvent(new CustomEvent(GIT_REFRESH_EVENT, { detail: { manual: true } }));
               // Force (bypass TTL) so the badge numbers go live on this very click.
               if (workspacePath) refreshWorkspaceChangedCount(workspacePath, activeFileBus);
             }}
