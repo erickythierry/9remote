@@ -1,6 +1,6 @@
 "use client";
 
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { startWidthDrag } from "@/shared/utils/dragResize";
 import {
   Pencil, Trash2, ChevronRight, QrCode, PanelLeft, Settings, Download, RotateCw, Bot, Sparkles, Zap, Check, Image as ImageIcon, Maximize2, Minimize2, Eye, EyeOff, Columns2, Monitor, KeyRound
@@ -122,7 +122,7 @@ function TerminalSidebar({
   const fleetHosts = useFleetStore(useShallow((s) => Object.values(s.hosts)));
   // Same as the session list: the viewed host is a pointer, never a status.
   const currentKey = useFleetStore((s) => s.currentKey);
-  const currentHost = fleetHosts.find((h) => h.key === currentKey);
+  const currentHost = useFleetStore((s) => (currentKey ? s.hosts[currentKey] : undefined));
   const [addHostOpen, setAddHostOpen] = useState(false);
   // Remote-SSH style: every other saved key is a tree root below the current
   // host's tree, fed by its fleet background bus; tapping a session opens a
@@ -211,39 +211,74 @@ function TerminalSidebar({
   }, [ctxMenu]);
 
   const sessionById = (id?: string | null) => allSessions.find((s) => s.id === id);
+  // Read through a ref so the row handlers below keep one identity for the memoized HostTree.
+  const allSessionsRef = useRef(allSessions);
+  useEffect(() => { allSessionsRef.current = allSessions; }, [allSessions]);
+  const sessionNameOf = (id: string) => allSessionsRef.current.find((s) => s.id === id)?.name || "";
 
-  const openContext = (e: React.MouseEvent<HTMLElement>) => {
+  const openContext = useCallback((e: React.MouseEvent<HTMLElement>) => {
     e.preventDefault();
     e.stopPropagation();
     const sessionId = e.currentTarget.dataset.sid;
     if (!sessionId) return;
-    const s = sessionById(sessionId);
     setCtxMenu({
       sessionId,
       left: e.clientX,
       top: e.clientY,
-      name: s?.name || "",
+      name: sessionNameOf(sessionId),
     });
-  };
+  }, []);
 
   // Touch long-press → context menu
   const longPressRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const startLongPress = (e: React.TouchEvent<HTMLElement>) => {
-    const sessionId = e.currentTarget.dataset.sid;
-    if (!sessionId) return;
-    const touch = e.touches[0];
-    longPressRef.current = setTimeout(() => {
-      vibrate();
-      const s = sessionById(sessionId);
-      setCtxMenu({
-        sessionId,
-        left: touch.clientX,
-        top: touch.clientY,
-        name: s?.name || "",
-      });
+  const clearLongPress = useCallback(() => { if (longPressRef.current) { clearTimeout(longPressRef.current); longPressRef.current = null; } }, []);
+  const rowTouch = useMemo(() => ({
+    start: (e: React.TouchEvent<HTMLElement>) => {
+      const sessionId = e.currentTarget.dataset.sid;
+      if (!sessionId) return;
+      const touch = e.touches[0];
+      longPressRef.current = setTimeout(() => {
+        vibrate();
+        setCtxMenu({
+          sessionId,
+          left: touch.clientX,
+          top: touch.clientY,
+          name: sessionNameOf(sessionId),
+        });
       }, 500);
-  };
-  const clearLongPress = () => { if (longPressRef.current) { clearTimeout(longPressRef.current); longPressRef.current = null; } };
+    },
+    move: clearLongPress,
+    end: clearLongPress
+  }), [clearLongPress]);
+  const openRowMenu = useCallback((sessionId: string, name: string, rect: DOMRect) => {
+    setCtxMenu({ sessionId, left: rect.left, top: rect.bottom + 2, name });
+  }, [setCtxMenu]);
+
+  const mainHost = useMemo(() => ({
+    ...(currentHost || {}),
+    key: currentHost?.key || "main",
+    label: currentHost?.label || "",
+    workspaces,
+    sessions: mainHostSessions,
+    statusMap: sessionStatus
+  }), [currentHost, workspaces, mainHostSessions, sessionStatus]);
+
+  const mainActions = useMemo(() => ({
+    selectSession: (sid: string) => {
+      if (useTerminalStore.getState().hiddenPaneSessionIds?.includes(sid)) unhidePane(sid);
+      onSelectSession?.(sid);
+    },
+    selectWorkspace: async (wsId?: string | null) => { vibrate(); onSelectWorkspace?.(wsId); },
+    createSession: onCreateNamedSession,
+    renameSession: onRenameSession,
+    deleteSession: onDeleteSession,
+    reorderSession: onReorderSession as any,
+    renameWorkspace: onRenameWorkspace || undefined,
+    reorderWorkspace: onReorderWorkspace,
+    deleteWorkspace: onDeleteWorkspace,
+    renameHost: onRenameHost || undefined,
+    deleteHost: onDeleteHost || undefined
+  }), [unhidePane, onSelectSession, onSelectWorkspace, onCreateNamedSession, onRenameSession, onDeleteSession, onReorderSession, onRenameWorkspace, onReorderWorkspace, onDeleteWorkspace, onRenameHost, onDeleteHost]);
 
   const startRename = (sessionId: string) => {
     const name = sessionById(sessionId)?.name || "";
@@ -254,10 +289,6 @@ function TerminalSidebar({
     const value = renameDialog.value.trim();
     if (renameDialog.sessionId && value) onRenameSession?.(renameDialog.sessionId, value);
     setRenameDialog({ sessionId: null, name: "", value: "" });
-  };
-
-  const handleTouchStart = (e: React.TouchEvent<HTMLElement>) => {
-    startLongPress(e);
   };
 
   return (
@@ -325,30 +356,11 @@ function TerminalSidebar({
           <div key={h.key} className={i === 0 ? "-ml-3.5" : "mt-1 -ml-3.5 border-t border-border-subtle pt-1"}>
           {h.key === (currentHost?.key || "main") ? (
             <HostTree
-              host={{
-                ...(currentHost || {}),
-                key: currentHost?.key || "main",
-                label: currentHost?.label || "",
-                workspaces,
-                sessions: mainHostSessions,
-                statusMap: sessionStatus
-              }}
+              host={mainHost}
               onDisconnect={onMainDisconnect}
               onConnect={onMainReconnect}
               busRef={busRef}
-              actions={{
-                selectSession: (sid) => { if (hiddenPaneSessionIds.includes(sid)) unhidePane(sid); onSelectSession?.(sid); },
-                selectWorkspace: async (wsId?: string | null) => { vibrate(); onSelectWorkspace?.(wsId); },
-                createSession: onCreateNamedSession,
-                renameSession: onRenameSession,
-                deleteSession: onDeleteSession,
-                reorderSession: onReorderSession as any,
-                renameWorkspace: onRenameWorkspace || undefined,
-                reorderWorkspace: onReorderWorkspace,
-                deleteWorkspace: onDeleteWorkspace,
-                renameHost: onRenameHost || undefined,
-                deleteHost: onDeleteHost || undefined
-              }}
+              actions={mainActions}
               activeSessionId={activeSessionId}
               activeWorkspaceId={activeWorkspaceId}
               connected={connected}
@@ -362,9 +374,9 @@ function TerminalSidebar({
               menuAddWorkspace={onAddWorkspace as any}
               onOpenRemoteHost={onOpenRemoteHost}
               onOpenMobileHost={onOpenMobileHost}
-              onRowContextMenu={(e) => openContext(e as any)}
-              onRowTouch={{ start: handleTouchStart, move: clearLongPress, end: clearLongPress }}
-              onRowMenu={(sessionId, name, rect) => setCtxMenu({ sessionId, left: rect.left, top: rect.bottom + 2, name })}
+              onRowContextMenu={openContext as any}
+              onRowTouch={rowTouch}
+              onRowMenu={openRowMenu}
               treeCls="pl-3.5"
             />
           ) : (
