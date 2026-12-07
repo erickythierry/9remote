@@ -75,7 +75,8 @@ function TerminalRightPanel({
   const activeFileBus = fileBus || useFileBusStore.getState();
   // A persisted "trees" tab must not strand the panel on hidden content
   const activeTab = tab === "trees" ? "git" : tab;
-  const { repos, refresh: refreshRepos, scanning } = useWorkspaceRepos(workspacePath, activeFileBus);
+  const repoScan = useWorkspaceRepos(workspacePath, activeFileBus);
+  const { repos, refresh: refreshRepos, scanning } = repoScan;
   // Polled while the tab is visible; without it the badge freezes at the scan-time count.
   const { perRepo: livePerRepo } = useWorkspaceChangedCount(workspacePath, activeFileBus);
   // The files tab may be revealed at a pane's live cwd; the other tabs stay workspace-rooted
@@ -449,7 +450,7 @@ function TerminalRightPanel({
             </div>
           )
         ) : activeTab === "git" ? (
-          <SourceControlPanel workspace={workspacePath} fileBus={activeFileBus} onOpenFile={onOpenFile} embedded hiddenRepos={hiddenRepos} onHiddenReposChange={onHiddenReposChange} />
+          <SourceControlPanel workspace={workspacePath} fileBus={activeFileBus} onOpenFile={onOpenFile} embedded hiddenRepos={hiddenRepos} onHiddenReposChange={onHiddenReposChange} repoScan={repoScan} />
         ) : null}
       </div>
 

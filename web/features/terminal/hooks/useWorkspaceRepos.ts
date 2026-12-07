@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { REPO_SCAN } from "../constants/terminalConfig";
 import { requestWithBusRetry } from "../lib/busRetry";
 import { useFileBusStore } from "@/shared/stores/fileBusStore";
-import { GIT_REFRESH_EVENT } from "@/features/fileExplorer/constants/fileExplorer.js";
+import { GIT_REFRESH_EVENT, GIT_STATUS_DEBOUNCE_MS } from "@/features/fileExplorer/constants/fileExplorer.js";
 
 export interface WorkspaceRepoItem {
   path: string;
@@ -32,10 +32,10 @@ export function useWorkspaceRepos(rootPath?: string | null, propFileBus?: any): 
   // Sequence-stamped so a slow retry from a previous root cannot overwrite the current scan.
   const seqRef = useRef(0);
 
-  const scan = useCallback(async (force?: boolean, deepScan?: boolean): Promise<boolean> => {
+  const scan = useCallback(async (force?: boolean, deepScan?: boolean, quiet?: boolean): Promise<boolean> => {
     if (!rootPath || !fileBus?.gitScanRepos) return true;
     const seq = ++seqRef.current;
-    setScanning(true);
+    if (!quiet) setScanning(true);
     if (force) await fileBus.gitRefreshRepos?.(rootPath);
     const depth = deepScan ? REPO_SCAN.deepMaxDepth : REPO_SCAN.maxDepth;
     const res = await requestWithBusRetry(
@@ -44,7 +44,9 @@ export function useWorkspaceRepos(rootPath?: string | null, propFileBus?: any): 
     );
     if (seqRef.current !== seq) return true;
     setScanning(false);
-    setRepos(res?.success ? res.repos || [] : []);
+    const next: WorkspaceRepoItem[] = res?.success ? res.repos || [] : [];
+    // Same content keeps the old array, so a rescan does not re-render every consumer.
+    setRepos((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     return !!res?.success;
   }, [rootPath, fileBus]);
 
@@ -65,12 +67,20 @@ export function useWorkspaceRepos(rootPath?: string | null, propFileBus?: any): 
     return () => { dead = true; clearTimeout(timer); seqRef.current++; };
   }, [scan, deep]);
 
-  // Rescan on external git refresh events (e.g. branch checkout, commits)
+  // Rescan on external git refresh events (e.g. branch checkout, commits). Debounced and
+  // quiet: watcher bursts fire this event many times per second.
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const handler = () => void scan(false, deep);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const handler = () => {
+      clearTimeout(timer);
+      timer = setTimeout(() => void scan(false, deep, true), GIT_STATUS_DEBOUNCE_MS);
+    };
     window.addEventListener(GIT_REFRESH_EVENT, handler);
-    return () => window.removeEventListener(GIT_REFRESH_EVENT, handler);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener(GIT_REFRESH_EVENT, handler);
+    };
   }, [scan, deep]);
 
   const refresh = useCallback(async () => { await scan(true, deep); }, [scan, deep]);

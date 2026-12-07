@@ -24,7 +24,7 @@ import {
   SCM_GRAPH_DEFAULT_HEIGHT
 } from "../constants/fileExplorer";
 import { usePersistedState } from "@/shared/hooks/usePersistedState";
-import { useWorkspaceRepos } from "@/features/terminal/hooks/useWorkspaceRepos";
+import { useWorkspaceRepos, type UseWorkspaceReposResult } from "@/features/terminal/hooks/useWorkspaceRepos";
 import { useWorkspaceChangedCount } from "@/features/terminal/hooks/useWorkspaceChangedCount";
 import { DEFAULT_REPO_BRANCHES } from "@/features/terminal/constants/terminalConfig";
 import ScmPanel from "./ScmPanel";
@@ -118,6 +118,8 @@ interface SourceControlPanelProps {
   embedded?: boolean;
   hiddenRepos?: string[];
   onHiddenReposChange?: (repos: string[]) => void;
+  // Scan the parent already runs for this workspace; without it the panel scans on its own.
+  repoScan?: UseWorkspaceReposResult;
 }
 
 export default function SourceControlPanel({
@@ -127,11 +129,13 @@ export default function SourceControlPanel({
   onActiveRepoChange,
   embedded = false,
   hiddenRepos = [],
-  onHiddenReposChange
+  onHiddenReposChange,
+  repoScan
 }: SourceControlPanelProps) {
   const { t } = useI18n();
 
-  const { repos: allRepos = [], refresh: refreshRepos, scanning, deep, scanDeeper } = useWorkspaceRepos(workspace, fileBus) as {
+  const ownScan = useWorkspaceRepos(repoScan ? null : workspace, fileBus);
+  const { repos: allRepos = [], refresh: refreshRepos, scanning, deep, scanDeeper } = (repoScan || ownScan) as {
     repos: WorkspaceRepoItem[];
     refresh: () => void;
     scanning: boolean;
@@ -151,21 +155,29 @@ export default function SourceControlPanel({
   const [reposHeight, setReposHeight] = usePersistedState(STORAGE_KEYS.scmReposHeight, SCM_REPOS_DEFAULT_HEIGHT);
   const [graphHeight, setGraphHeight] = usePersistedState(STORAGE_KEYS.scmGraphHeight, SCM_GRAPH_DEFAULT_HEIGHT);
   const sectionsRef = useRef<HTMLDivElement>(null);
+  const reposBodyRef = useRef<HTMLDivElement>(null);
+  const graphBodyRef = useRef<HTMLDivElement>(null);
 
   // Drag a splitter: sign=1 grows the section above it, sign=-1 the one below.
-  const startResize = useCallback((e: PointerEvent<HTMLDivElement>, start: number, sign: 1 | -1, set: (h: number) => void) => {
+  // The drag edits the DOM height directly and commits to state once on release, so a
+  // drag does not re-render the whole panel on every pointermove.
+  const startResize = useCallback((e: PointerEvent<HTMLDivElement>, target: HTMLDivElement | null, start: number, sign: 1 | -1, set: (h: number) => void) => {
+    if (!target) return;
     e.preventDefault();
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
     const startY = e.clientY;
     const max = Math.max(SCM_SECTION_MIN_HEIGHT, (sectionsRef.current?.clientHeight ?? window.innerHeight) - 3 * SCM_SECTION_MIN_HEIGHT);
+    let height = start;
     const onMove = (ev: globalThis.PointerEvent) => {
-      set(Math.round(Math.min(max, Math.max(SCM_SECTION_MIN_HEIGHT, start + sign * (ev.clientY - startY)))));
+      height = Math.round(Math.min(max, Math.max(SCM_SECTION_MIN_HEIGHT, start + sign * (ev.clientY - startY))));
+      target.style.height = `${height}px`;
     };
     const onUp = () => {
       handle.removeEventListener("pointermove", onMove);
       handle.removeEventListener("pointerup", onUp);
       handle.removeEventListener("pointercancel", onUp);
+      set(height);
     };
     handle.addEventListener("pointermove", onMove);
     handle.addEventListener("pointerup", onUp);
@@ -474,7 +486,7 @@ export default function SourceControlPanel({
           </button>
 
           {reposExpanded && (
-            <div style={{ height: reposHeight }} className="flex flex-col py-0.5 overflow-y-auto modal-scrollable">
+            <div ref={reposBodyRef} style={{ height: reposHeight }} className="flex flex-col py-0.5 overflow-y-auto modal-scrollable">
               {scanning && !repos.length && (
                 <div className="flex items-center gap-2 px-4 py-3 text-xs text-text-muted">
                   <Loader2 size={13} className="animate-spin text-brand-500" />
@@ -505,7 +517,7 @@ export default function SourceControlPanel({
 
         {reposExpanded && (
           <div
-            onPointerDown={(e) => startResize(e, reposHeight, 1, setReposHeight)}
+            onPointerDown={(e) => startResize(e, reposBodyRef.current, reposHeight, 1, setReposHeight)}
             className="h-1.5 -my-0.5 shrink-0 cursor-row-resize touch-none relative z-10 hover:bg-brand-500/40 active:bg-brand-500/60 transition-colors"
           />
         )}
@@ -561,7 +573,7 @@ export default function SourceControlPanel({
         {/* Section 3: commit graph of the selected repo's current branch */}
         {graphExpanded && (
           <div
-            onPointerDown={(e) => startResize(e, graphHeight, -1, setGraphHeight)}
+            onPointerDown={(e) => startResize(e, graphBodyRef.current, graphHeight, -1, setGraphHeight)}
             className="h-1.5 -my-0.5 shrink-0 cursor-row-resize touch-none relative z-10 hover:bg-brand-500/40 active:bg-brand-500/60 transition-colors"
           />
         )}
@@ -589,7 +601,7 @@ export default function SourceControlPanel({
             )}
           </button>
           {graphExpanded && activeRepoPath && (
-            <div style={{ height: graphHeight }} className="overflow-auto modal-scrollable">
+            <div ref={graphBodyRef} style={{ height: graphHeight }} className="overflow-auto modal-scrollable">
               <CommitGraph key={activeRepoPath} repoPath={activeRepoPath} fileBus={fileBus} />
             </div>
           )}
