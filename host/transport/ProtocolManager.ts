@@ -678,6 +678,11 @@ export class ProtocolManager {
     // went through it (and socket.use) — invoking handlers again would double-fire.
     env._manual = source === "rtc" || wrapped;
     if (Number.isInteger(env.rs)) this._outLog.setApplied(env.rs);
+    // Only a seqCtl peer sends __env: without this, a reconnect whose caps never came gets acks with no ackId.
+    if (wrapped && !this._peerSeqCtl) {
+      this._peerSeqCtl = true;
+      logger.info(`[seq] peer=${this._deviceId?.slice(0, 12) || "?"} sent __env → stream armed`);
+    }
     // A peer that speaks the stream is armed from its first stamped envelope — the
     // stamp itself is the announcement (no peer ever sends a caps.seqCtl frame, so
     // waiting for one left the sequencer unarmed and every replayed envelope ran twice).

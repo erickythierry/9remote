@@ -54,6 +54,17 @@ test("WS __env wrapper from a PENDING device is gated the same as RTC", () => {
   assert.deepEqual(hits, [], "__env must not become a gate bypass");
 });
 
+test("a WS __env envelope arms seqCtl on a fresh PM whose caps never arrived", () => {
+  const socket = realSocket();
+  const { pm } = makePm(socket, "active");
+  assert.equal(pm._peerSeqCtl, false);
+  pm._dispatch("getSessions", { v: 1 }, "ws", [{ v: 1 }]);
+  assert.equal(pm._peerSeqCtl, false, "a plain WS event says nothing about the peer");
+  const wire = { event: "getSessions", args: [{}], ackId: "c_1", sq: 1, ep: "e1" };
+  pm._dispatch("__env", wire, "ws", [wire]);
+  assert.equal(pm._peerSeqCtl, true, "acks must go back wrapped, or the client loses the ackId");
+});
+
 test("auth events still pass while pending — the handshake must not deadlock", () => {
   const socket = realSocket();
   const { pm, hits } = makePm(socket, "authenticating");

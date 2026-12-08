@@ -244,6 +244,9 @@ export function useAgentBus() {
     resetLoaded("pm-connect");
 
     if (boundBusRef.current === bus) {
+      // The host socket behind this reconnect is new: it needs caps and clientReady again.
+      announceCaps(bus);
+      bus.emit("device:clientReady");
       fetchLists(bus);
       return;
     }
