@@ -2,8 +2,9 @@
 
 Modo opcional em que o host roda sozinho, sem nenhum servidor de terceiros. Ele
 serve o web dash, autentica os devices e entrega terminal, desktop e arquivos.
-O acesso vem só de dentro de uma VPN (WireGuard), em HTTP puro
-(`http://<ip-wg>:2208`).
+O acesso vem de dentro de uma VPN (WireGuard), em HTTP puro
+(`http://<ip-wg>:2208`), ou por um Cloudflare Tunnel seu, em HTTPS (ver o
+passo 4).
 
 Tudo fica atrás de uma flag. Sem `NREMOTE_SELF_HOSTED=1` (host) e
 `SELF_HOSTED=1` (build do web), o comportamento é idêntico ao upstream, o que
@@ -59,6 +60,36 @@ Abra `http://10.8.0.2:2208/login` e entre com a chave permanente ou escaneie o
 QR do dash. O host pede aprovação do device (TUI ou dash em
 `http://127.0.0.1:2208`). Depois de aprovado, o workspace abre.
 
+### 4. Opcional: acesso por Cloudflare Tunnel (HTTPS)
+
+Um túnel próprio na sua conta Cloudflare também funciona. O túnel é só um
+proxy reverso na frente do host, e nada passa pelo Worker do `9remote.cc`. O
+`cloudflared` roda na mesma máquina, ou em outra dentro da VPN/LAN, e o
+hostname público aponta para `http://<ip-do-host>:2208`.
+
+O filtro TCP vê o IP do `cloudflared`, não o do celular. Esse IP precisa estar
+em `NREMOTE_TRUSTED_CIDRS`, senão o host derruba a conexão e o Cloudflare
+responde 502 (`connection reset by peer` no log do `cloudflared`). Com o
+`cloudflared` num container na rede `bridge` padrão do Docker, a origem é a
+`docker0` (`172.17.0.0/16`). Se o container tiver IP fixo, use o `/32` dele.
+
+```bash
+NREMOTE_SELF_HOSTED=1 \
+NREMOTE_TRUSTED_CIDRS=192.168.1.0/24,172.17.0.0/16 \
+NREMOTE_PUBLIC_ORIGIN=https://remote.exemplo.com \
+node host/cli/index.js ui
+```
+
+`NREMOTE_PUBLIC_ORIGIN` aceita um valor só, e é ele que vai no QR. Apontando
+para o túnel, o QR serve para qualquer rede. O acesso pela VPN continua
+funcionando pelo IP direto, porque `/api/connect` responde com o `Origin` da
+página que fez o login.
+
+As rotas privadas continuam em 403 pelo túnel: o router e o transporte
+reconhecem o túnel pelo header `cf-connecting-ip`. Com HTTPS a página tem
+contexto seguro, então voltam `crypto.subtle`, clipboard, Service Worker e
+push, e o tail vai selado.
+
 ## O que cada mudança faz
 
 ### Host
@@ -78,7 +109,7 @@ QR do dash. O host pede aprovação do device (TUI ou dash em
 | Filtro TCP: só loopback e `TRUSTED_CIDRS` | `host/index.js`, `host/lib/trustedNetwork.js` |
 | Rotas `/api/connect`, `/api/temp-key/remove`, `/api/webrtc/turn-credentials` | `host/api/selfHosted.js`, tabela em `host/index.js` |
 | Export web (`/login`, `/workspace`, `/_next`, assets) público para a VPN; host UI, `/admin` e `/api/*` privados seguem só loopback | `host/lib/router.js` (`publicFallback`), `isPublicWebAsset` em `host/index.js` |
-| Peer da VPN passa o gate de "remote off", depois enfrenta tail proof e aprovação manual | `host/transport/server.js` |
+| Peer da VPN passa o gate de "remote off", depois enfrenta tail proof e aprovação manual. Vale também para o túnel, desde que o `cloudflared` conecte de um `TRUSTED_CIDRS` | `host/transport/server.js` |
 
 ### Web (só com `SELF_HOSTED=1` no build)
 
@@ -101,6 +132,12 @@ QR do dash. O host pede aprovação do device (TUI ou dash em
   mantenha `TRUSTED_CIDRS` restrito à sub-rede da VPN.
 - O tail da chave tem poucos caracteres. O que protege de verdade é a
   aprovação manual de device. Não ligue auto-approve para a VPN.
+- Com o túnel, o login fica na internet aberta. Ponha o hostname atrás do
+  Cloudflare Access (OTP por e-mail, por exemplo) para só você chegar à
+  página. `POST /api/notify` é público, como no upstream.
+- Um CIDR do Docker em `TRUSTED_CIDRS` confia em todos os containers daquela
+  rede, não só no `cloudflared`. Eles passam o filtro TCP e o gate, mas ainda
+  enfrentam tail proof e aprovação.
 - As APIs de controle do host (`/api/ui/state` expõe a chave permanente)
   continuam só loopback. `isLoopbackSocket`, `LOCAL_UI_ORIGINS`, `pathGuard.js`
   e o guard de Host/Origin do router não mudaram.
