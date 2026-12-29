@@ -873,7 +873,8 @@ export async function startTransportServer(server: import("node:http").Server | 
     // otherwise sail straight past the switch. The local workspace is not remote
     // and must keep working, so only requests from outside are turned away.
     // Self-hosted VPN peers are not "remote": they pass this gate, then face tail proof + device approval like anyone.
-    const isVpnPeer = !isTunnel && isTrustedVpnAddress(socket.handshake.address);
+    // A self-hosted Cloudflare tunnel connects from a trusted CIDR too (e.g. the cloudflared container), so isTunnel does not exclude it.
+    const isVpnPeer = isTrustedVpnAddress(socket.handshake.address);
     if (!isRemoteEnabled() && !isLocalSocket(socket) && !isVpnPeer) {
       pushUiLogDebug(`Rejected ${deviceId?.slice(0, 8) || "unknown"} from ${ip} — remote access is off`);
       socket.disconnect(true);
