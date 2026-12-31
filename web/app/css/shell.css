@@ -456,3 +456,58 @@ body.keyboard-open .safe-area-bottom {
   padding-bottom: 6px;
 }
 
+/* Layout splitters. Without touch-action the browser takes a finger drag as a scroll and
+   cancels the pointer stream, so the drag dies after a few pixels. */
+.splitter-x,
+.splitter-y {
+  touch-action: none;
+}
+
+/* Touch screens: a 4px line is too thin for a fingertip. An invisible pseudo-element
+   widens the grab area, and a grip pill shows where the splitter is. */
+@media (any-pointer: coarse) {
+  .splitter-x::before,
+  .splitter-y::before {
+    content: "";
+    position: absolute;
+  }
+  .splitter-x::before {
+    inset: 0 -12px;
+  }
+  /* Left-edge handle inside an overflow-hidden wrapper: grow inward, the outer side is clipped. */
+  .splitter-x.splitter-inward::before {
+    inset: 0 -16px 0 0;
+  }
+  /* Thinner reach: a row splitter sits right on a clickable section header. */
+  .splitter-y::before {
+    inset: -8px 0;
+  }
+
+  .splitter-x::after,
+  .splitter-y::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    transform: translate(-50%, -50%);
+    border-radius: 9999px;
+    background: var(--color-text-subtle);
+    opacity: 0.6;
+    pointer-events: none;
+  }
+  .splitter-x::after {
+    width: 4px;
+    height: 36px;
+  }
+  .splitter-y::after {
+    width: 36px;
+    height: 4px;
+  }
+
+  .splitter-x:active::after,
+  .splitter-y:active::after {
+    background: var(--color-brand-500);
+    opacity: 1;
+  }
+}
+

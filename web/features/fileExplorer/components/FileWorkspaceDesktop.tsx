@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useRef, type MouseEvent, type MutableRefObject } from "react";
+import { useState, useCallback, useEffect, useRef, type PointerEvent, type MutableRefObject } from "react";
 import ActivityBar from "./ActivityBar";
 import SidebarPanel from "./SidebarPanel";
 import EditorArea from "./EditorArea";
@@ -78,13 +78,13 @@ export default function FileWorkspaceDesktop({
 
   // Drag-resize sidebar (percentage of container)
   const startResize = useCallback(
-    (e: MouseEvent<HTMLDivElement>) => {
+    (e: PointerEvent<HTMLDivElement>) => {
       e.preventDefault();
       const container = containerRef.current;
       if (!container) return;
       const rect = container.getBoundingClientRect();
       setResizing(true);
-      const onMove = (ev: globalThis.MouseEvent) => {
+      const onMove = (ev: globalThis.PointerEvent) => {
         if (ev.buttons === 0) {
           onUp();
           return;
@@ -94,8 +94,9 @@ export default function FileWorkspaceDesktop({
         setSidebarWidth(clamped);
       };
       const onUp = () => {
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
         window.removeEventListener("blur", onUp);
         document.body.style.userSelect = "";
         document.body.style.cursor = "";
@@ -103,8 +104,9 @@ export default function FileWorkspaceDesktop({
       };
       document.body.style.userSelect = "none";
       document.body.style.cursor = "col-resize";
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
       window.addEventListener("blur", onUp);
     },
     [setSidebarWidth]
@@ -273,10 +275,10 @@ export default function FileWorkspaceDesktop({
             />
           </div>
           <div
-            onMouseDown={startResize}
-            className={`cursor-col-resize bg-border hover:bg-brand-500/50 flex-shrink-0 ${
+            onPointerDown={startResize}
+            className={`relative z-10 cursor-col-resize bg-border hover:bg-brand-500/50 flex-shrink-0 ${
               resizing ? "" : "transition-[width,background-color] duration-200 ease-out"
-            } ${sidebarVisible ? "w-1" : "w-0"}`}
+            } ${sidebarVisible ? "w-1 splitter-x" : "w-0"}`}
           />
           <div className="flex-1 min-w-0 min-h-0 flex flex-col">
             <EditorArea

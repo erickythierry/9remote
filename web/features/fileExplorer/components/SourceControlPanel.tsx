@@ -521,7 +521,7 @@ function SourceControlPanel({
         {reposExpanded && (
           <div
             onPointerDown={(e) => startResize(e, reposBodyRef.current, reposHeight, 1, setReposHeight)}
-            className="h-1.5 -my-0.5 shrink-0 cursor-row-resize touch-none relative z-10 hover:bg-brand-500/40 active:bg-brand-500/60 transition-colors"
+            className="h-1.5 -my-0.5 shrink-0 splitter-y cursor-row-resize relative z-10 hover:bg-brand-500/40 active:bg-brand-500/60 transition-colors"
           />
         )}
 
@@ -577,7 +577,7 @@ function SourceControlPanel({
         {graphExpanded && (
           <div
             onPointerDown={(e) => startResize(e, graphBodyRef.current, graphHeight, -1, setGraphHeight)}
-            className="h-1.5 -my-0.5 shrink-0 cursor-row-resize touch-none relative z-10 hover:bg-brand-500/40 active:bg-brand-500/60 transition-colors"
+            className="h-1.5 -my-0.5 shrink-0 splitter-y cursor-row-resize relative z-10 hover:bg-brand-500/40 active:bg-brand-500/60 transition-colors"
           />
         )}
         <div className="flex flex-col shrink-0 border-t border-border-subtle">

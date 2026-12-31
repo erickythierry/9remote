@@ -476,7 +476,7 @@ function TerminalRightPanel({
       {isDesktop && (
         <div
           onPointerDown={startResize}
-          className="absolute top-0 left-0 bottom-0 w-1 cursor-col-resize hover:bg-brand-500/40 transition-colors z-20"
+          className="absolute top-0 left-0 bottom-0 w-1 splitter-x splitter-inward cursor-col-resize hover:bg-brand-500/40 transition-colors z-20"
         />
       )}
     </div>

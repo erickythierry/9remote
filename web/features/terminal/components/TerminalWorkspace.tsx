@@ -894,7 +894,7 @@ function TerminalWorkspace({
                       onPointerDown={startPaneResize}
                       onDoubleClick={fitPaneWidth}
                       onContextMenu={handleSplitterContextMenu}
-                      className="absolute top-0 right-0 bottom-0 w-1 cursor-col-resize hover:bg-brand-500/40 transition-colors z-30"
+                      className="absolute top-0 right-0 bottom-0 w-1 splitter-x cursor-col-resize hover:bg-brand-500/40 transition-colors z-30"
                       title={hasKeyboard ? withHint(t("shortcuts.fitPanes") || "Auto-fit panes", "fitPanes") : undefined}
                     />
                   )}
@@ -952,7 +952,7 @@ function TerminalWorkspace({
           >
             <div
               onPointerDown={mobilePanel.onResizeStart}
-              className="absolute top-0 left-0 bottom-0 w-1 cursor-col-resize hover:bg-brand-500/40 transition-colors z-20"
+              className="absolute top-0 left-0 bottom-0 w-1 splitter-x splitter-inward cursor-col-resize hover:bg-brand-500/40 transition-colors z-20"
             />
           </div>
         )}

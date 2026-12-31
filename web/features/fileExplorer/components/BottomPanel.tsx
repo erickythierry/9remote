@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useEffect, useRef, type MouseEvent } from "react";
+import { useState, useCallback, useEffect, useRef, type MouseEvent, type PointerEvent } from "react";
 import { X, Terminal, Plus } from "@/shared/components/ui/Icon";
 import { vibrate } from "@/shared/utils/vibration";
 import { BOTTOM_PANEL_MIN_HEIGHT, BOTTOM_PANEL_MAX_HEIGHT } from "../constants/fileExplorer.js";
@@ -68,12 +68,12 @@ export default function BottomPanel({
   }, [onDeleteSession]);
 
   // Vertical drag-resize
-  const startResize = useCallback((e: MouseEvent<HTMLDivElement>) => {
+  const startResize = useCallback((e: PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
     const parent = containerRef.current?.parentElement;
     if (!parent) return;
     const rect = parent.getBoundingClientRect();
-    const onMove = (ev: globalThis.MouseEvent) => {
+    const onMove = (ev: globalThis.PointerEvent) => {
       if (ev.buttons === 0) {
         onUp();
         return;
@@ -83,16 +83,18 @@ export default function BottomPanel({
       onResize(clamped);
     };
     const onUp = () => {
-      window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointercancel", onUp);
       window.removeEventListener("blur", onUp);
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
     };
     document.body.style.userSelect = "none";
     document.body.style.cursor = "row-resize";
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointercancel", onUp);
     window.addEventListener("blur", onUp);
   }, [onResize]);
 
@@ -103,8 +105,8 @@ export default function BottomPanel({
       style={{ height: `${height}%` }}
     >
       <div
-        onMouseDown={startResize}
-        className="h-1 cursor-row-resize bg-border hover:bg-surface-3 transition-colors -mt-1 relative z-10"
+        onPointerDown={startResize}
+        className="h-1 splitter-y cursor-row-resize bg-border hover:bg-surface-3 transition-colors -mt-1 relative z-10"
       />
       <div className="bg-surface border-b border-border flex items-center px-2 flex-shrink-0 overflow-x-auto">
         <div className="flex items-center text-text-muted text-xs uppercase tracking-wider px-2 py-1.5 mr-1">
