@@ -139,13 +139,25 @@ function HostTree({
   const clearHold = () => {
     if (holdRef.current) { clearTimeout(holdRef.current.timer); holdRef.current = null; }
   };
-  const armHold = (e: React.PointerEvent, id: string, ids: string[], start_: typeof startDrag = startDrag, touchOk = !onRowTouch) => {
+  // Blocks scrolling from the hold until the finger lifts. It must be in place before the
+  // first touchmove: once the browser starts a pan it fires pointercancel and the drag dies.
+  const lockTouchScroll = () => {
+    const stop = (ev: TouchEvent) => ev.preventDefault();
+    // Pointer events too: a stylus may send no touchend, which would leave scrolling blocked.
+    const ends = ["touchend", "touchcancel", "pointerup", "pointercancel"];
+    const release = () => {
+      window.removeEventListener("touchmove", stop);
+      ends.forEach((type) => window.removeEventListener(type, release));
+    };
+    window.addEventListener("touchmove", stop, { passive: false });
+    ends.forEach((type) => window.addEventListener(type, release));
+  };
+  const armHold = (e: React.PointerEvent, id: string, ids: string[], start_: typeof startDrag = startDrag) => {
     if (ids.length < 2 || !actionable) return;
     if (e.pointerType === "mouse") { start_(e as any, id, ids); return; }
-    if (!touchOk) return;
     const start = { x: e.clientX, y: e.clientY };
     const down = e;
-    const timer = setTimeout(() => { clearHold(); vibrate(); start_(down as any, id, ids); }, DRAG_HOLD_MS);
+    const timer = setTimeout(() => { clearHold(); vibrate(); lockTouchScroll(); start_(down as any, id, ids); }, DRAG_HOLD_MS);
     holdRef.current = { timer, start };
   };
   const moveHold = (e: React.PointerEvent) => {
@@ -153,14 +165,6 @@ function HostTree({
     if (!h) return;
     if (Math.abs(e.clientX - h.start.x) > DRAG_MOVE_TOLERANCE_PX || Math.abs(e.clientY - h.start.y) > DRAG_MOVE_TOLERANCE_PX) clearHold();
   };
-
-  const anyDragId = dragId || wsDrag.dragId;
-  useEffect(() => {
-    if (!anyDragId) return;
-    const stopScroll = (e: TouchEvent) => e.preventDefault();
-    window.addEventListener("touchmove", stopScroll, { passive: false });
-    return () => window.removeEventListener("touchmove", stopScroll);
-  }, [anyDragId]);
 
   const groups = hostTree(host.sessions, host.workspaces);
   const wsIds = groups.flatMap(({ workspace }) => (workspace ? [workspace.id] : []));
@@ -234,7 +238,7 @@ function HostTree({
                 onClickCapture={(e) => { if (wsDrag.consumeClick()) { e.stopPropagation(); e.preventDefault(); } }}
               >
                 <WorkspaceHeader
-                  onDragPointerDown={rawId && canReorderWs ? (e) => armHold(e, rawId, wsIds, wsDrag.startDrag, true) : undefined}
+                  onDragPointerDown={rawId && canReorderWs ? (e) => armHold(e, rawId, wsIds, wsDrag.startDrag) : undefined}
                   onDragPointerMove={moveHold}
                   onDragPointerEnd={clearHold}
                   mobile={mobile}
@@ -284,7 +288,7 @@ function HostTree({
                           data-sid={s.id}
                           onPointerDown={(e) => { e.stopPropagation(); startDrag(e as any, s.id, sessions.map((i) => i.id)); }}
                           disabled={sessions.length < 2}
-                          className="absolute left-0 top-1/2 -translate-y-1/2 z-10 p-0.5 text-text-subtle opacity-0 group-hover:opacity-100 cursor-grab active:cursor-grabbing touch-none disabled:opacity-0 disabled:cursor-default"
+                          className="absolute left-0 top-1/2 -translate-y-1/2 z-10 p-0.5 text-text-subtle opacity-0 group-hover:opacity-100 any-pointer-coarse:opacity-60 cursor-grab active:cursor-grabbing touch-none disabled:opacity-0 disabled:cursor-default"
                           tabIndex={-1}
                         >
                           <GripVertical size={12} />
