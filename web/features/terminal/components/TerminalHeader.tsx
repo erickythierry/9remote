@@ -197,7 +197,7 @@ function TerminalHeader({
   const tabsContainerRef = useRef<HTMLDivElement | null>(null);
   const activeTabRef = useRef<HTMLDivElement | null>(null);
   const activeBrowserTabRef = useRef<HTMLDivElement | null>(null); // same scroll-into-view contract for browser tabs
-  const [browserTabMenu, setBrowserTabMenu] = useState<{ targetId: string | null; x: number; y: number }>({ targetId: null, x: 0, y: 0 });
+  const [browserTabMenu, setBrowserTabMenu] = useState<{ targetId: string | null; x: number; y: number; kind?: "files" }>({ targetId: null, x: 0, y: 0 });
   const browserTabMenuRef = useRef<HTMLDivElement | null>(null);
   const browserTabMenuPos = useClampedMenu(browserTabMenuRef, browserTabMenu.x, browserTabMenu.y);
   // Tab right-click context menu (rename/delete)
@@ -373,11 +373,11 @@ function TerminalHeader({
   };
 
   // Same long-press contract for browser tabs — opens their menu instead.
-  const handleBrowserTabTouchStart = (e: React.TouchEvent, tab: any) => {
+  const handleBrowserTabTouchStart = (e: React.TouchEvent, tab: any, kind?: "files") => {
     const touch = e.touches[0];
     longPressRef.current = setTimeout(() => {
       vibrate();
-      setBrowserTabMenu({ targetId: tab.id, x: touch.clientX, y: touch.clientY });
+      setBrowserTabMenu({ targetId: tab.id, x: touch.clientX, y: touch.clientY, kind });
     }, 500);
   };
 
@@ -632,6 +632,13 @@ function TerminalHeader({
                   vibrate();
                   useFileManagerStore.getState().setActive(wsKey, tab.id);
                 }}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  setBrowserTabMenu({ targetId: tab.id, x: e.clientX, y: e.clientY, kind: "files" });
+                }}
+                onTouchStart={(e) => handleBrowserTabTouchStart(e, tab, "files")}
+                onTouchMove={clearTabLongPress}
+                onTouchEnd={clearTabLongPress}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
@@ -895,6 +902,18 @@ function TerminalHeader({
           className="fixed z-[60] menu-popover p-1 min-w-[150px] pop-in"
           style={{ left: browserTabMenuPos.left, top: browserTabMenuPos.top }}
         >
+          {browserTabMenu.kind === "files" ? (
+            <button
+              onClick={() => {
+                vibrate();
+                useFileManagerStore.getState().removeTab(wsKey, browserTabMenu.targetId!);
+                setBrowserTabMenu({ targetId: null, x: 0, y: 0 });
+              }}
+              className="w-full text-left px-2.5 py-1.5 text-xs text-text hover:bg-surface-2/80 rounded-[6px] flex items-center gap-2"
+            >
+              <X size={13} /> {t("common.close")}
+            </button>
+          ) : (<>
           <button
             onClick={() => {
               vibrate();
@@ -925,6 +944,7 @@ function TerminalHeader({
           >
             <X size={13} /> {t("sessions.deleteTitle") || "Close tab"}
           </button>
+          </>)}
         </div>
       )}
 
