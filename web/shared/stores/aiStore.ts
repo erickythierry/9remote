@@ -538,7 +538,7 @@ export const useAiStore = create<AiStore>()(
               diffs: [],
               tools: [{ ...toolData, status: toolData.status || "running" }]
             });
-          } else if (!last || last.role !== "assistant") {
+          } else if (!last || last.role !== "assistant" || !last.isLive) {
             list.push({
               id: nextId("msg"),
               role: "assistant",

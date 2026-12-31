@@ -146,9 +146,10 @@ export function reduceSessionEvents(events: any[] = [], engine = "claude", idBas
       // plus the fresh init that follows — this frame carries no replay payload of its own.
       case "cli_reset":
         break;
+      // Same rule as the live store: text after a closed segment (e.g. a task-notification turn) opens a new one.
       case "delta": {
         let last: any = messages[messages.length - 1];
-        if (!last || last.role !== "assistant") {
+        if (!last || last.role !== "assistant" || !last.isLive) {
           last = { id: `msg-${++msgSeq}`, role: "assistant", content: "", isLive: true, diffs: [], tools: [] };
           messages.push(last);
         }
@@ -157,7 +158,7 @@ export function reduceSessionEvents(events: any[] = [], engine = "claude", idBas
       }
       case "thinking": {
         let last: any = messages[messages.length - 1];
-        if (!last || last.role !== "assistant") {
+        if (!last || last.role !== "assistant" || !last.isLive) {
           last = { id: `msg-${++msgSeq}`, role: "assistant", content: "", thinking: "", isLive: true, diffs: [], tools: [] };
           messages.push(last);
         }
@@ -227,7 +228,7 @@ export function reduceSessionEvents(events: any[] = [], engine = "claude", idBas
             tools: [{ ...data, status: data.status || "running" }]
           };
           messages.push(last);
-        } else if (!last || last.role !== "assistant") {
+        } else if (!last || last.role !== "assistant" || !last.isLive) {
           last = {
             id: `msg-${++msgSeq}`,
             role: "assistant",
