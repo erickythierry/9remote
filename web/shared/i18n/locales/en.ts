@@ -1101,6 +1101,7 @@ export default {
         typeCommand: "Type command and send...",
         send: "Send",
         toggleExtraKeys: "Toggle extra keys",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Toggle text input",
         customizeTerminalKeys: "Customize Terminal Keys",
         mainBar: "Main Bar",

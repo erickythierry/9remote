@@ -572,6 +572,7 @@ export default {
         typeCommand: "Ketik perintah dan kirim...",
         send: "Kirim",
         toggleExtraKeys: "Alihkan tombol tambahan",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Alihkan input teks",
         customizeTerminalKeys: "Sesuaikan Tombol Terminal",
         mainBar: "Bilah Utama",

@@ -572,6 +572,7 @@ export default {
         typeCommand: "Skriv kommando och skicka...",
         send: "Skicka",
         toggleExtraKeys: "Växla extra tangenter",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Växla textinmatning",
         customizeTerminalKeys: "Anpassa terminaltangenter",
         mainBar: "Huvudfält",

@@ -572,6 +572,7 @@ export default {
         typeCommand: "Typ commando en verzend...",
         send: "Verzenden",
         toggleExtraKeys: "Extra toetsen wisselen",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Tekstinvoer wisselen",
         customizeTerminalKeys: "Terminaltoetsen aanpassen",
         mainBar: "Hoofdbalk",

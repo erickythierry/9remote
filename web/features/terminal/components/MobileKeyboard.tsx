@@ -13,9 +13,12 @@ import {
   INPUT_CONTROL_KEYS,
   INPUT_ENTER_DELAY,
   INPUT_MAX_HEIGHT_MOBILE,
-  INPUT_MAX_HEIGHT_DESKTOP
+  INPUT_MAX_HEIGHT_DESKTOP,
+  DESKTOP_KEY_BAR_VISIBLE_KEY,
+  DESKTOP_KEY_BAR_HEIGHT_PX
 } from "@/features/terminal/constants/terminalConfig";
 import { vibrate } from "@/shared/utils/vibration";
+import { usePersistedState } from "@/shared/hooks/usePersistedState";
 import { Paperclip, Settings, MoreHorizontal, X, CornerDownLeft, Mic, MicOff, History } from "@/shared/components/ui/Icon";
 import CommandHistoryModal from "@/shared/components/ui/CommandHistoryModal";
 import CommandSuggestions, { pickCommandItems } from "@/shared/components/ui/CommandSuggestions";
@@ -51,6 +54,8 @@ export interface MobileKeyboardProps {
   onInputFocusChange?: (focused: boolean) => void;
   statusStrip?: React.ReactNode;
   isDesktop?: boolean;
+  // Key bar alone, for panes whose input is the agent's own TUI.
+  keysOnly?: boolean;
 }
 
 const MobileKeyboard: React.FC<MobileKeyboardProps> = ({
@@ -64,7 +69,8 @@ const MobileKeyboard: React.FC<MobileKeyboardProps> = ({
   onSwitchToIndex,
   onInputFocusChange,
   statusStrip = null,
-  isDesktop = false
+  isDesktop = false,
+  keysOnly = false
 }) => {
   const { t, locale } = useI18n();
   const [isExpanded, setIsExpanded] = useState(false);
@@ -150,6 +156,9 @@ const MobileKeyboard: React.FC<MobileKeyboardProps> = ({
   const inputMode = useInputMode();
   // PC/laptop with physical keyboard → hide virtual key toolbar.
   const hasPhysicalKeyboard = inputMode === "mouse";
+  const [storedKeyBar] = usePersistedState<boolean | null>(DESKTOP_KEY_BAR_VISIBLE_KEY, null);
+  // Desktop layout follows the status bar toggle; until it is used, touch shows the bar and mouse hides it.
+  const showKeyBar = isDesktop ? (storedKeyBar ?? !hasPhysicalKeyboard) : !hasPhysicalKeyboard;
   // Auto-grow textarea from 1 row up to a max, then scroll internally.
   // Desktop gets a taller cap so long pastes/edits stay readable.
   useEffect(() => {
@@ -468,7 +477,7 @@ const MobileKeyboard: React.FC<MobileKeyboardProps> = ({
 
   // The strip stays until the OS keyboard actually takes the space — visualViewport
   // shrink is the real signal, unlike focus which can exist without any keyboard
-  const stripVisible = !!statusStrip && !isExpanded && !kbOpen && !hasPhysicalKeyboard;
+  const stripVisible = !!statusStrip && !isExpanded && !kbOpen && !hasPhysicalKeyboard && !keysOnly;
 
   return (
     <div className="flex flex-col w-full">
@@ -490,7 +499,7 @@ const MobileKeyboard: React.FC<MobileKeyboardProps> = ({
 
       {/* Expanded keyboard panel — 3 scrollable rows */}
       <div
-        className={`transition-all duration-300 overflow-hidden bg-bg ${isExpanded && !hasPhysicalKeyboard ? "max-h-64 opacity-100" : "max-h-0 opacity-0"}`}
+        className={`transition-all duration-300 overflow-hidden bg-bg ${isExpanded && showKeyBar ? "max-h-64 opacity-100" : "max-h-0 opacity-0"}`}
       >
         <div className="p-2 max-w-2xl mx-auto">
           <div className="space-y-1">
@@ -524,7 +533,7 @@ const MobileKeyboard: React.FC<MobileKeyboardProps> = ({
 
       {/* Text Input Panel */}
       <div
-        className="relative transition-all duration-300 overflow-visible opacity-100 flex-shrink-0"
+        className={`relative transition-all duration-300 overflow-visible opacity-100 flex-shrink-0 ${keysOnly ? "hidden" : ""}`}
       >
         <VoicePill
           voice={voice}
@@ -715,9 +724,10 @@ const MobileKeyboard: React.FC<MobileKeyboardProps> = ({
       </div>
 
       {/* Bottom keyboard bar */}
-      {!hasPhysicalKeyboard && (
+      {showKeyBar && (
         <div
-          className="overflow-x-auto overflow-y-hidden touch-pan-x px-1.5 pb-1.5 safe-area-bottom bg-bg"
+          className={`overflow-x-auto overflow-y-hidden touch-pan-x px-1.5 pb-1.5 safe-area-bottom bg-bg ${isDesktop ? "pt-1.5 border-t border-border-subtle" : ""}`}
+          style={isDesktop ? { height: DESKTOP_KEY_BAR_HEIGHT_PX } : undefined}
         >
           <div className="flex items-center gap-1 max-w-4xl mx-auto">
             <div className="flex gap-1 flex-1 overflow-x-auto scroll-thin-x touch-pan-x pr-2 rounded-lg">

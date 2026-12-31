@@ -572,6 +572,7 @@ export default {
         typeCommand: "명령어 입력 후 전송...",
         send: "전송",
         toggleExtraKeys: "추가 키 전환",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "텍스트 입력 전환",
         customizeTerminalKeys: "터미널 키 사용자 지정",
         mainBar: "메인 바",

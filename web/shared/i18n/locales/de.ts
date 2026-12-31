@@ -572,6 +572,7 @@ export default {
         typeCommand: "Befehl eingeben und senden...",
         send: "Senden",
         toggleExtraKeys: "Zusatztasten umschalten",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Texteingabe umschalten",
         customizeTerminalKeys: "Terminal-Tasten anpassen",
         mainBar: "Hauptleiste",

@@ -675,6 +675,7 @@ export default {
         typeCommand: "कमांड टाइप करें और भेजें...",
         send: "भेजें",
         toggleExtraKeys: "अतिरिक्त कुंजियाँ टॉगल करें",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "टेक्स्ट इनपुट टॉगल करें",
         customizeTerminalKeys: "टर्मिनल कुंजियाँ अनुकूलित करें",
         mainBar: "मुख्य बार",

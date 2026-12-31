@@ -675,6 +675,7 @@ export default {
         typeCommand: "הקלד פקודה ושלח...",
         send: "שלח",
         toggleExtraKeys: "החלף מקשים נוספים",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "החלף קלט טקסט",
         customizeTerminalKeys: "התאם מקשי טרמינל",
         mainBar: "סרגל ראשי",

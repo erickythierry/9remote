@@ -572,6 +572,7 @@ export default {
         typeCommand: "输入命令并发送...",
         send: "发送",
         toggleExtraKeys: "切换额外按键",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "切换文本输入",
         customizeTerminalKeys: "自定义终端按键",
         mainBar: "主栏",

@@ -572,6 +572,7 @@ export default {
         typeCommand: "Taip arahan dan hantar...",
         send: "Hantar",
         toggleExtraKeys: "Togol kekunci tambahan",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Togol input teks",
         customizeTerminalKeys: "Sesuaikan Kekunci Terminal",
         mainBar: "Bar Utama",

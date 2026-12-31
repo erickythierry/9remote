@@ -572,6 +572,7 @@ export default {
         typeCommand: "Введіть команду та надішліть...",
         send: "Надіслати",
         toggleExtraKeys: "Перемкнути додаткові клавіші",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Перемкнути введення тексту",
         customizeTerminalKeys: "Налаштувати клавіші терміналу",
         mainBar: "Основна панель",

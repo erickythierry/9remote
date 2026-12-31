@@ -572,6 +572,7 @@ export default {
         typeCommand: "Escribe un comando y envía...",
         send: "Enviar",
         toggleExtraKeys: "Alternar teclas extra",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Alternar entrada de texto",
         customizeTerminalKeys: "Personalizar teclas del terminal",
         mainBar: "Barra principal",

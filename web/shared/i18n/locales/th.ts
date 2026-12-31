@@ -572,6 +572,7 @@ export default {
         typeCommand: "พิมพ์คำสั่งและส่ง...",
         send: "ส่ง",
         toggleExtraKeys: "สลับคีย์เพิ่มเติม",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "สลับช่องป้อนข้อความ",
         customizeTerminalKeys: "ปรับแต่งคีย์เทอร์มินัล",
         mainBar: "แถบหลัก",

@@ -572,6 +572,7 @@ export default {
         typeCommand: "Saisissez la commande et envoyez...",
         send: "Envoyer",
         toggleExtraKeys: "Basculer les touches supplémentaires",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Basculer la saisie de texte",
         customizeTerminalKeys: "Personnaliser les touches du terminal",
         mainBar: "Barre principale",

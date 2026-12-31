@@ -675,6 +675,7 @@ export default {
         typeCommand: "اكتب الأمر وأرسله...",
         send: "إرسال",
         toggleExtraKeys: "تبديل المفاتيح الإضافية",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "تبديل إدخال النص",
         customizeTerminalKeys: "تخصيص مفاتيح الطرفية",
         mainBar: "الشريط الرئيسي",

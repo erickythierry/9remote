@@ -572,6 +572,7 @@ export default {
         typeCommand: "Введите команду и отправьте...",
         send: "Отправить",
         toggleExtraKeys: "Переключить дополнительные клавиши",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Переключить ввод текста",
         customizeTerminalKeys: "Настроить клавиши терминала",
         mainBar: "Основная панель",

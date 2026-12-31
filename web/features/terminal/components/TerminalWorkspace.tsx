@@ -8,7 +8,8 @@ import { useFleetStore } from "@/shared/stores/fleetStore";
 import { useShallow } from "zustand/react/shallow";
 import { connOf, connForSession, useSessionStatus } from "@/shared/transport/hostConn";
 import { useNotificationStore } from "@/shared/stores/notificationStore";
-import { PANE_WIDTH, PANE_GAP_PX, PANE_ROW_PADDING_PX, BG_LIST_TIMEOUT_MS } from "@/features/terminal/constants/terminalConfig";
+import { PANE_WIDTH, PANE_GAP_PX, PANE_ROW_PADDING_PX, BG_LIST_TIMEOUT_MS, PANE_INPUT_HEIGHT_PX, DESKTOP_KEY_BAR_HEIGHT_PX, DESKTOP_KEY_BAR_VISIBLE_KEY } from "@/features/terminal/constants/terminalConfig";
+import { usePersistedState } from "@/shared/hooks/usePersistedState";
 import { derivePaneLayout, mountDelayFor, sessionWorkspaceId, autoFitPaneWidth, UNGROUPED_KEY } from "@/features/terminal/lib/paneLayout";
 import { startWidthDrag } from "@/shared/utils/dragResize";
 import MobileKeyboard from "@/features/terminal/components/MobileKeyboard";
@@ -39,9 +40,9 @@ import { PanelLeft } from "@/shared/components/ui/Icon";
 const noop = () => {};
 
 // Per-pane wrapper positioning terminal directly above the bottom input bar
-const PaneContentWrapper = memo(function PaneContentWrapper({ children }: { children: React.ReactNode }) {
+const PaneContentWrapper = memo(function PaneContentWrapper({ children, bottom }: { children: React.ReactNode; bottom: number }) {
   return (
-    <div className="absolute inset-x-0 top-0 bottom-[37px] overflow-hidden">
+    <div className="absolute inset-x-0 top-0 overflow-hidden" style={{ bottom }}>
       {children}
     </div>
   );
@@ -179,6 +180,10 @@ function TerminalWorkspace({
 }: TerminalWorkspaceProps) {
   const { t } = useI18n();
   const hasKeyboard = useInputMode() === "mouse";
+  // Every pane reserves the key bar space, not only the focused one: a focus switch must not resize the PTY.
+  const [storedKeyBar] = usePersistedState<boolean | null>(DESKTOP_KEY_BAR_VISIBLE_KEY, null);
+  const desktopKeyBar = storedKeyBar ?? !hasKeyboard;
+  const paneInputHeight = PANE_INPUT_HEIGHT_PX + (desktopKeyBar ? DESKTOP_KEY_BAR_HEIGHT_PX : 0);
   const storeBus = useConnectionStore((s) => s.bus);
   const storeBusRef = useConnectionStore((s) => s.busRef);
   const storeConnected = useConnectionStore((s) => s.connected);
@@ -607,7 +612,7 @@ function TerminalWorkspace({
     );
   };
 
-  const renderKeyboard = (sessionId: string) => {
+  const renderKeyboard = (sessionId: string, keysOnly = false) => {
     // Same host + workspace root as the pane, so the strip's count reads the shared
     // snapshot for the machine the terminal actually runs on.
     const stripSession = sessions.find((s) => s.id === sessionId);
@@ -617,7 +622,7 @@ function TerminalWorkspace({
       bus={busFor(sessionId)}
       sessionId={sessionId}
       onExpandChange={noop}
-      onRegisterTextApi={registerKeyboardTextApi}
+      onRegisterTextApi={keysOnly ? null : registerKeyboardTextApi}
       onInputFocusChange={handleInputFocusChange}
       platform={platform}
       // Typing is what marks a finished session read. Passed as the store's own method (a
@@ -626,6 +631,7 @@ function TerminalWorkspace({
       onSwitchSession={nav.switchSession}
       onSwitchToIndex={nav.switchToIndex}
       isDesktop={isDesktop}
+      keysOnly={keysOnly}
       statusStrip={(
         <MobileStatusStrip
           sessionId={sessionId}
@@ -858,11 +864,15 @@ function TerminalWorkspace({
                       onTouchStart={() => { if (!isFocused) nav.handleSelectSession(sessionId); }}
                       className="w-full h-full flex flex-col relative overflow-hidden"
                     >
-                      {renderPane(sessionId, isVisible, isFocused, bgIndex)}
+                      <div className="flex-1 min-h-0 relative">
+                        {renderPane(sessionId, isVisible, isFocused, bgIndex)}
+                      </div>
+                      {/* A chat tab in terminal view has no input slot, so the keys get their own row */}
+                      {isDesktop && desktopKeyBar && terminalViewBySession[sessionId] && renderKeyboard(sessionId, true)}
                     </div>
                   ) : isDesktop ? (
                     <>
-                      <PaneContentWrapper>
+                      <PaneContentWrapper bottom={paneInputHeight}>
                         {renderPane(sessionId, isVisible, isFocused, bgIndex)}
                         <PaneStatusBar sessionId={sessionId} />
                       </PaneContentWrapper>

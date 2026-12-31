@@ -675,6 +675,7 @@ export default {
         typeCommand: "دستور را تایپ و ارسال کنید...",
         send: "ارسال",
         toggleExtraKeys: "تغییر کلیدهای اضافی",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "تغییر ورود متنی",
         customizeTerminalKeys: "سفارشی‌سازی کلیدهای ترمینال",
         mainBar: "نوار اصلی",

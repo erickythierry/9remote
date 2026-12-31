@@ -1,7 +1,9 @@
 "use client";
 
 import { useEffect, useState, memo } from "react";
-import { Folder, GitBranch } from "@/shared/components/ui/Icon";
+import { Folder, GitBranch, Keyboard } from "@/shared/components/ui/Icon";
+import { usePersistedState } from "@/shared/hooks/usePersistedState";
+import { useInputMode } from "@/shared/hooks/useInputMode";
 import { PlainShellGlyph } from "@/features/terminal/components/SessionAgentIcon";
 import { useQuota } from "@/features/quota/hooks/useQuota";
 import QuotaSegments from "@/features/quota/components/QuotaSegments";
@@ -13,7 +15,8 @@ import {
   MAX_CHANGED_BADGE,
   STRIP_FADE_MS,
   STRIP_QUOTA_PIN_PCT,
-  STRIP_ROTATE_MS
+  STRIP_ROTATE_MS,
+  DESKTOP_KEY_BAR_VISIBLE_KEY
 } from "@/features/terminal/constants/terminalConfig";
 import StatusBar from "@/shared/components/ui/StatusBar";
 import { useTerminalStore } from "@/shared/stores/terminalStore";
@@ -206,6 +209,9 @@ function TerminalStatusBar({
   homeDir = null,
 }: TerminalStatusBarProps) {
   const { t } = useI18n();
+  const [desktopKeyBar, setDesktopKeyBar] = usePersistedState<boolean | null>(DESKTOP_KEY_BAR_VISIBLE_KEY, null);
+  const hasMouse = useInputMode() === "mouse";
+  const keyBarOn = desktopKeyBar ?? !hasMouse;
   // The bar describes the focused pane's host: carrier/platform/version/bus/file
   // API all resolve through hostConn — no per-host branches here.
   const conn = useHostConn(hostKey || null);
@@ -279,6 +285,15 @@ function TerminalStatusBar({
       )}
       </>}
       right={<>
+        <button
+          type="button"
+          onClick={() => setDesktopKeyBar(!keyBarOn)}
+          title={t("mobileKeyboard.toggleKeyBar")}
+          aria-pressed={keyBarOn}
+          className={`flex items-center transition-colors ${keyBarOn ? "text-brand-400" : "hover:text-text"}`}
+        >
+          <Keyboard size={13} />
+        </button>
         <QuotaSegments quota={quota} />
         {(conn.platform || platform) && (
           <span className="uppercase tracking-wide">{PLATFORM_LABEL[conn.platform || platform] || conn.platform || platform}</span>

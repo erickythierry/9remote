@@ -413,6 +413,12 @@ export const BUTTON_STYLES = {
   sizeSmall: { width: "28px", height: "28px" }
 };
 
+// Desktop (mouse) hides the virtual key bar; this toggle brings it back on demand.
+export const DESKTOP_KEY_BAR_VISIBLE_KEY = "terminal.desktopKeyBarVisible";
+export const PANE_INPUT_HEIGHT_PX = 37;
+// pt-1.5 + BUTTON_STYLES.size.height + pb-1.5
+export const DESKTOP_KEY_BAR_HEIGHT_PX = 44;
+
 export const DEFAULT_BRANCHES: string[] = ["main", "master"];
 export const isDefaultBranch = (branch: string): boolean => DEFAULT_BRANCHES.includes(branch);
 

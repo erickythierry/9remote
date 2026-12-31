@@ -572,6 +572,7 @@ export default {
         typeCommand: "Komut yazın ve gönderin...",
         send: "Gönder",
         toggleExtraKeys: "Ekstra tuşları aç/kapat",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "Metin girişini aç/kapat",
         customizeTerminalKeys: "Terminal Tuşlarını Özelleştir",
         mainBar: "Ana Çubuk",

@@ -572,6 +572,7 @@ export default {
         typeCommand: "コマンドを入力して送信...",
         send: "送信",
         toggleExtraKeys: "追加キーを切替",
+        toggleKeyBar: "Show/hide virtual keys",
         toggleTextInput: "テキスト入力を切替",
         customizeTerminalKeys: "ターミナルキーをカスタマイズ",
         mainBar: "メインバー",
